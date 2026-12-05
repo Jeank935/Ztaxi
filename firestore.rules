@@ -1,0 +1,33 @@
+rules_version = '2';
+
+// Reglas de Firestore de Ztaxi — etapa 1.
+// Pasajeros: cuenta anónima. Taxistas: celular verificado por SMS.
+// Cada persona solo puede leer y escribir su propio perfil en users/{uid}.
+// Cualquier otra colección queda cerrada hasta diseñar viajes y conductores.
+// Pendiente para la etapa 2: el registro heredado de conductores escribe
+// `isDriver: true` desde la app; la aprobación de taxistas debe hacerla un
+// administrador, no el cliente.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function optionalText(data, field, maxLength) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= maxLength);
+    }
+
+    function validProfile(data) {
+      return optionalText(data, 'name', 40)
+        && optionalText(data, 'contact_phone', 16);
+    }
+
+    match /users/{uid} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && validProfile(request.resource.data);
+    }
+  }
+}

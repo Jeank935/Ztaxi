@@ -12,7 +12,7 @@ void main() {
     await tester.tap(find.text('Continuar'));
     await tester.pumpAndSettle();
     expect(find.text('Código de prueba'), findsOneWidget);
-    await tester.enterText(find.byKey(const ValueKey('demo-code')), '000000');
+    await tester.enterText(find.byKey(const ValueKey('code-field')), '000000');
     await tester.tap(find.text('Entrar al mapa'));
     await tester.pumpAndSettle();
     expect(find.text('Escribe el código de prueba 123456.'), findsOneWidget);
@@ -28,7 +28,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(const MyApp());
       await tester.enterText(
-        find.byKey(const ValueKey('demo-phone')),
+        find.byKey(const ValueKey('phone-field')),
         '0991234567',
       );
       await tester.tap(find.text('Continuar'));

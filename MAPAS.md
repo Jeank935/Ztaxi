@@ -59,7 +59,14 @@ La compilación de distribución todavía necesita firma propia. La firma de dep
 
 ## Modo con servidor
 
-`flutter run -d chrome --dart-define=ZTAXI_DEMO=false` habilita la entrada original de Firebase, separada de la demo. Primero se debe configurar un proyecto propio de Firebase mediante FlutterFire, regenerar sus archivos y revisar las reglas de acceso. Con las claves de ejemplo se muestra un aviso de configuración. Este modo aún no se considera validado para operar: permanecen las limitaciones del proyecto original en autenticación, conductor y pagos. Las funciones de tarjetas heredadas no se ofrecen desde la nueva pantalla del mapa.
+`flutter build apk --release --dart-define=ZTAXI_DEMO=false` usa el proyecto de Firebase de pruebas `taxi-zamora-pruebas` (Firestore en `us-east1`). Solo funciona en Android e iOS: en web muestra un aviso de configuración.
+
+- **Pasajeros:** no tienen pantalla de acceso. La app abre una cuenta anónima, pide el nombre y, si el pasajero quiere, un celular de contacto sin verificar. Ambos se guardan en `users/{uid}` (`name`, `contact_phone`) y después se entra al mapa.
+- **Taxistas:** entran con «¿Eres taxista? Ingresa aquí» o desde el menú del mapa, con su celular y un código SMS. Toda cuenta con teléfono verificado se trata como taxista. Por ahora ven una pantalla provisional con «Cerrar sesión».
+- **Probar sin SMS:** en la consola (Authentication → Método de acceso → Teléfono) hay números de prueba: `+593 99 000 0000` y `+593 99 000 0001`, ambos con código `123456`.
+- **Requisitos del proyecto:** deben estar activos los proveedores **Anónimo** y **Teléfono**. Las huellas SHA-1/SHA-256 de la clave de depuración están registradas en la app Android de Firebase. La inicialización usa `lib/firebase_options.dart`, sin el plugin de Gradle `google-services`.
+- **Reglas:** `firestore.rules`. Cada persona solo lee y escribe su propio perfil, con límites de tamaño; se despliegan con `firebase deploy --only firestore:rules`.
+- **Pendiente:** Cloud Storage no está activado. En proyectos nuevos, Firebase lo exige en el plan Blaze (pago por uso), así que las fotos del registro heredado de conductores no funcionan todavía. Los viajes siguen simulados hasta la etapa 2.
 
 ## Arquitectura
 

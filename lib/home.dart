@@ -24,6 +24,7 @@ class HomeScreen extends StatefulWidget {
     this.pointPickerTitle,
     this.initialPoint,
     this.onOpenProfile,
+    this.onDriverAccess,
     this.routeService,
     this.addressService,
     this.locationService,
@@ -33,6 +34,9 @@ class HomeScreen extends StatefulWidget {
   final String? pointPickerTitle;
   final GeoCoordinate? initialPoint;
   final VoidCallback? onOpenProfile;
+
+  /// Abre el acceso de taxistas desde el menú.
+  final VoidCallback? onDriverAccess;
   final RouteService? routeService;
   final AddressService? addressService;
   final LocationService? locationService;
@@ -349,6 +353,7 @@ class _HomeScreenState extends State<HomeScreen> {
               iconColor: Colors.white,
               onSelected: (value) {
                 if (value == 'profile') widget.onOpenProfile?.call();
+                if (value == 'driver') widget.onDriverAccess?.call();
                 if (value == 'credits') showMapCredits(context);
                 if (value == 'exit') Navigator.pop(context);
               },
@@ -358,6 +363,12 @@ class _HomeScreenState extends State<HomeScreen> {
                       const PopupMenuItem(
                         value: 'profile',
                         child: Text('Tu perfil'),
+                      ),
+                    if (widget.onDriverAccess != null &&
+                        _stage == _Stage.selecting)
+                      const PopupMenuItem(
+                        value: 'driver',
+                        child: Text('Ingresar como taxista'),
                       ),
                     const PopupMenuItem(
                       value: 'credits',

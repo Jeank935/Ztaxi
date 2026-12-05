@@ -10,6 +10,10 @@ Precio (decisión del 2 de diciembre de 2026): la app **no estima ni muestra pre
 
 Destino (decisión del 2 de diciembre de 2026): **opcional**. La función principal es pedir el taxi con solo marcar la recogida; el destino se le puede decir al conductor. Si el pasajero lo marca, la app muestra la ruta.
 
+Acceso (decisión del 5 de diciembre de 2026): **el pasajero no inicia sesión**. La app le abre una cuenta anónima de Firebase sin pantallas ni SMS, y solo pide su nombre y, si quiere, un celular de contacto sin verificar. Así las reglas pueden limitar cada pedido a su dueño sin poner fricción. Si aparecen pedidos falsos, la cuenta anónima puede pasar a exigir verificación por SMS sin perder sus datos. Los **taxistas sí inician sesión** con su celular verificado por SMS, porque verán ubicaciones de pasajeros; su aprobación la harán los administradores. Escala prevista del piloto: unos 91 taxistas. El límite del plan gratuito está en las escrituras de ubicación, no en la autenticación, así que la frecuencia con que se envía la ubicación se diseña en la etapa 2.
+
+Nombre e identificador (5 de diciembre de 2026): la app todavía no tiene nombre definitivo; «Ztaxi» es provisional. El identificador de Android/iOS se cambia cuando haya nombre y antes de publicar.
+
 Aspecto del seguimiento: se busca un acabado premium (taxi visto desde arriba que gira con la ruta, movimiento fluido, ruta que se acorta detrás del taxi, cámara que lo acompaña), no figuras básicas.
 
 La autorización vigente es integrar MapLibre nativo, sin reescribir la aplicación a React ni convertir mapcn en una WebView. Los cambios locales preexistentes en el lockfile y registradores de plugins se guardaron en `../migration-backups/ztaxi-before-maplibre.patch` antes de resolver las nuevas dependencias.

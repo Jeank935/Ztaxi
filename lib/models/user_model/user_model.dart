@@ -6,6 +6,9 @@ class UserModel {
   String? mallAddress;
   String? name;
   String? image;
+
+  /// Celular de contacto del pasajero en formato E.164, sin verificar.
+  String? contactPhone;
   GeoCoordinate? homeAddress;
   GeoCoordinate? businessAddress;
   GeoCoordinate? shoppingAddress;
@@ -24,6 +27,7 @@ class UserModel {
     mallAddress = json['shopping_address'];
     name = json['name'];
     image = json['image'];
+    contactPhone = json['contact_phone'];
     homeAddress = _coordinate(json['home_latlng']);
     businessAddress = _coordinate(json['business_latlng']);
     shoppingAddress = _coordinate(json['shopping_latlng']);

@@ -4,9 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
-import 'controller/auth_controller.dart';
 import 'firebase_options.dart';
-import 'views/login_screen.dart';
+import 'views/live_entry.dart';
 import 'views/map_demo_login.dart';
 
 // The preview has its own navigation and never creates a Firebase session.
@@ -87,24 +86,6 @@ class MyApp extends StatelessWidget {
             )
             : demoMode
             ? const MapDemoLogin()
-            : const _LiveEntry(),
+            : const LiveEntry(),
   );
-}
-
-class _LiveEntry extends StatefulWidget {
-  const _LiveEntry();
-  @override
-  State<_LiveEntry> createState() => _LiveEntryState();
-}
-
-class _LiveEntryState extends State<_LiveEntry> {
-  @override
-  void initState() {
-    super.initState();
-    final auth = Get.put(AuthController());
-    WidgetsBinding.instance.addPostFrameCallback((_) => auth.decideRoute());
-  }
-
-  @override
-  Widget build(BuildContext context) => LoginScreen();
 }

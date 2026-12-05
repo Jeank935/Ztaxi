@@ -1,1 +1,25 @@
-{"flutter":{"platforms":{"android":{"default":{"projectId":"elitetaxi-61f40","appId":"1:680450058251:android:f547bbb72cac057e07ff0e","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"elitetaxi-61f40","configurations":{"android":"1:680450058251:android:f547bbb72cac057e07ff0e","ios":"1:680450058251:ios:1139256fd58ac50907ff0e","macos":"1:680450058251:ios:1139256fd58ac50907ff0e","web":"1:680450058251:web:34502555e7eced6d07ff0e","windows":"1:680450058251:web:bf12631029c2d17b07ff0e"}}}}}}
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "taxi-zamora-pruebas",
+          "appId": "1:889914814912:android:09b7b4e34dfa8e195d9825",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "taxi-zamora-pruebas",
+          "configurations": {
+            "android": "1:889914814912:android:09b7b4e34dfa8e195d9825",
+            "ios": "1:889914814912:ios:cbfdba68516a87895d9825"
+          }
+        }
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules"
+  }
+}

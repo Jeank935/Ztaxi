@@ -1,126 +1,146 @@
 import 'dart:async';
+import 'dart:developer';
 import 'dart:io';
 
-import 'package:ztaxi/driver/car_registration/car_registration_template.dart';
-import 'package:ztaxi/driver/profile_setup.dart';
-import 'package:ztaxi/home.dart';
-import 'package:ztaxi/models/user_model/user_model.dart';
-import 'package:ztaxi/views/profile_settings.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'dart:developer'; // لإصلاح استخدام log()
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:path/path.dart' as path;
-import '../maps/geo_coordinate.dart';
 
+import '../auth/entry_route.dart';
+import '../auth/firebase_phone_auth_service.dart';
+import '../driver/car_registration/car_registration_template.dart';
+import '../home.dart';
+import '../models/user_model/user_model.dart';
+import '../views/driver_welcome_screen.dart';
+import '../views/live_entry.dart';
+import '../views/passenger_profile_screen.dart';
+import '../views/phone_login_screen.dart';
+
+/// Sesión y perfil de quien usa la app.
+///
+/// Pasajeros: cuenta anónima de Firebase, sin pantallas de acceso; solo
+/// dicen su nombre y, si quieren, un celular de contacto.
+/// Taxistas: entran con su celular verificado por SMS.
 class AuthController extends GetxController {
-  String userUid = '';
-  String verId = '';
-  int? resendTokenId;
-  bool phoneAuthCheck = false;
-  dynamic credentials;
-  var isProfileUploading = false.obs;
+  /// Si Firestore no confirma un guardado en este tiempo, se avisa a la
+  /// persona en vez de dejarla esperando (el guardado sigue en cola).
+  static const _saveTimeout = Duration(seconds: 15);
+
+  final myUser = UserModel().obs;
+  final isProfileUploading = false.obs;
+  final isCarEntryUploading = false.obs;
+
+  /// Flujo heredado de registro de conductores (pantalla de decisión).
   bool isLoginAsDriver = false;
 
-  Future<void> phoneAuth(String phone) async {
-    try {
-      credentials = null;
-      await FirebaseAuth.instance.verifyPhoneNumber(
-        phoneNumber: phone,
-        timeout: const Duration(seconds: 60),
-        forceResendingToken: resendTokenId,
-        verificationCompleted: (PhoneAuthCredential credential) async {
-          log("Verification completed");
-          credentials = credential;
-          await FirebaseAuth.instance.signInWithCredential(credential);
-        },
-        verificationFailed: (FirebaseAuthException e) {
-          log('Verification failed');
-          if (e.code == 'invalid-phone-number') {
-            debugPrint('The provided phone number is not valid.');
-          }
-        },
-        codeSent: (String verificationId, int? resendToken) async {
-          log('Code sent');
-          verId = verificationId;
-          resendTokenId = resendToken;
-        },
-        codeAutoRetrievalTimeout: (String verificationId) {
-          log('Auto retrieval timeout');
-        },
-      );
-    } catch (e) {
-      log('Error occurred: $e');
-    }
-  }
+  Future<void>? _opening;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
+  _profileSubscription;
 
-  verifyOtp(String otpNumber) async {
-    log('Called');
-    PhoneAuthCredential credential = PhoneAuthProvider.credential(
-      verificationId: verId,
-      smsCode: otpNumber,
+  CollectionReference<Map<String, dynamic>> get _users =>
+      FirebaseFirestore.instance.collection('users');
+
+  /// Abre la sesión de este teléfono y lleva a la pantalla que corresponde.
+  /// Si ya se está abriendo, devuelve la misma operación. Lanza
+  /// [FirebaseException] si no hay conexión con el servidor.
+  Future<void> openSession() =>
+      _opening ??= _openSession().whenComplete(() => _opening = null);
+
+  Future<void> _openSession() async {
+    final auth = FirebaseAuth.instance;
+    final user = auth.currentUser ?? (await auth.signInAnonymously()).user;
+    if (user == null) throw FirebaseAuthException(code: 'user-not-found');
+    final profile = (await _users.doc(user.uid).get()).data();
+    if (profile != null) myUser.value = UserModel.fromJson(profile);
+    _listenToProfile(user.uid);
+    final route = entryRouteFor(
+      isAnonymous: user.isAnonymous,
+      profile: profile,
     );
-    log("LogedIn");
-    await FirebaseAuth.instance.signInWithCredential(credential).then((value) {
-      decideRoute();
-    });
-  }
-
-  var isDecided = false;
-  decideRoute() {
-    if (isDecided) {
-      return;
-    }
-
-    ///step 1- Check user login?
-    User? user = FirebaseAuth.instance.currentUser;
-
-    if (user != null) {
-      isDecided = true;
-      getUserInfo();
-
-      /// step 2- Check whether user profile exists?
-
-      ///isLoginAsDriver == true means navigate it to the driver module
-
-      FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid)
-          .get()
-          .then((value) {
-            final profile = value.data();
-            if (profile != null) myUser.value = UserModel.fromJson(profile);
-
-            ///isLoginAsDriver == true means navigate it to driver module
-
-            if (isLoginAsDriver) {
-              if (value.exists) {
-                print("Driver HOme Screen");
-              } else {
-                Get.offAll(() => DriverProfileSetup());
-              }
-            } else {
-              if (value.exists) {
-                Get.offAll(
-                  () => HomeScreen(
-                    onOpenProfile:
-                        () => Get.to(() => const ProfileSettingScreen()),
-                  ),
-                );
-              } else {
-                Get.offAll(() => ProfileSettingScreen());
-              }
-            }
-          })
-          .catchError((e) {
-            isDecided = false;
-            print("Error while decideRoute is $e");
-          });
+    switch (route) {
+      case EntryRoute.passengerOnboarding:
+        Get.offAll(() => _passengerProfile(isOnboarding: true));
+      case EntryRoute.passengerHome:
+        Get.offAll(_passengerHome);
+      case EntryRoute.driverHome:
+        Get.offAll(
+          () => DriverWelcomeScreen(
+            phoneE164: user.phoneNumber,
+            onSignOut: signOut,
+          ),
+        );
     }
   }
-  //store profile
+
+  /// Guarda el nombre del pasajero y su celular de contacto, sin verificar
+  /// (`null` lo borra).
+  Future<void> savePassengerProfile(String name, String? contactPhone) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) throw FirebaseAuthException(code: 'no-current-user');
+    await _users
+        .doc(uid)
+        .set({
+          'name': name,
+          'contact_phone': contactPhone,
+        }, SetOptions(merge: true))
+        .timeout(_saveTimeout);
+  }
+
+  /// Acceso de taxistas con su celular verificado por SMS.
+  void openDriverLogin() => Get.to(
+    () => PhoneLoginScreen(
+      service: FirebasePhoneAuthService(onLateSignIn: openSession),
+      copy: PhoneLoginCopy.driver,
+      onSignedIn: openSession,
+    ),
+  );
+
+  /// Cierra la sesión del taxista y vuelve a la entrada como pasajero.
+  Future<void> signOut() async {
+    await _profileSubscription?.cancel();
+    _profileSubscription = null;
+    myUser.value = UserModel();
+    await FirebaseAuth.instance.signOut();
+    Get.offAll(() => const LiveEntry());
+  }
+
+  Widget _passengerHome() => HomeScreen(
+    onOpenProfile: () => Get.to(() => _passengerProfile(isOnboarding: false)),
+    onDriverAccess: openDriverLogin,
+  );
+
+  Widget _passengerProfile({required bool isOnboarding}) {
+    final user = myUser.value;
+    return PassengerProfileScreen(
+      isOnboarding: isOnboarding,
+      initialName: user.name ?? '',
+      initialPhone: user.contactPhone,
+      onDriverAccess: isOnboarding ? openDriverLogin : null,
+      onSave: (name, phone) async {
+        await savePassengerProfile(name, phone);
+        // Al editar, la pantalla se cierra sola después de guardar.
+        if (isOnboarding) Get.offAll(_passengerHome);
+      },
+    );
+  }
+
+  void _listenToProfile(String uid) {
+    unawaited(_profileSubscription?.cancel());
+    _profileSubscription = _users.doc(uid).snapshots().listen(
+      (snapshot) {
+        final data = snapshot.data();
+        if (data != null) myUser.value = UserModel.fromJson(data);
+      },
+      onError:
+          (Object error) =>
+              log('Perfil no disponible: $error', name: 'ztaxi.auth'),
+    );
+  }
+
+  // --- Registro heredado de conductores (se rehace en la etapa 2) ---
 
   storeDriverProfile(
     File? selectedImage,
@@ -149,8 +169,6 @@ class AuthController extends GetxController {
         });
   }
 
-  var isCarEntryUploading = false.obs;
-
   Future<bool> uploadCarEntry(Map<String, dynamic> carData) async {
     bool isUploaded = false;
     String uid = FirebaseAuth.instance.currentUser!.uid;
@@ -173,85 +191,13 @@ class AuthController extends GetxController {
     TaskSnapshot taskSnapshot = await uploadTask.whenComplete(() => null);
     await taskSnapshot.ref.getDownloadURL().then((value) {
       imageUrl = value;
-      print("Download URL : $value");
     });
     return imageUrl;
   }
 
-  storeUserInfo(
-    File? selectedImage,
-    String name,
-    String home,
-    String business,
-    String shop, {
-    String url = '',
-    GeoCoordinate? homeLatLng,
-    GeoCoordinate? businessLatLng,
-    GeoCoordinate? shoppingLatLng,
-  }) async {
-    if (homeLatLng == null ||
-        businessLatLng == null ||
-        shoppingLatLng == null ||
-        !homeLatLng.isValid ||
-        !businessLatLng.isValid ||
-        !shoppingLatLng.isValid) {
-      throw ArgumentError('Selecciona las tres ubicaciones en el mapa.');
-    }
-    String urlNew = url;
-    if (selectedImage != null) {
-      urlNew = await uploadImage(selectedImage); // ✅ الآن أكيد مش null
-    }
-    String uid = FirebaseAuth.instance.currentUser!.uid;
-    await FirebaseFirestore.instance
-        .collection('users')
-        .doc(uid)
-        .set({
-          'image': urlNew,
-          'name': name,
-          'home_address': home,
-          'business_address': business,
-          'shopping_address': shop,
-          'home_latlng': GeoPoint(homeLatLng.latitude, homeLatLng.longitude),
-          'business_latlng': GeoPoint(
-            businessLatLng.latitude,
-            businessLatLng.longitude,
-          ),
-          'shopping_latlng': GeoPoint(
-            shoppingLatLng.latitude,
-            shoppingLatLng.longitude,
-          ),
-        }, SetOptions(merge: true))
-        .then((value) {
-          isProfileUploading(false);
-          Get.to(
-            () => HomeScreen(
-              onOpenProfile: () => Get.to(() => const ProfileSettingScreen()),
-            ),
-          );
-        });
-  }
-
-  var myUser = UserModel().obs;
-
-  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _userSubscription;
-
-  void getUserInfo() {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-    _userSubscription?.cancel();
-    _userSubscription = FirebaseFirestore.instance
-        .collection('users')
-        .doc(user.uid)
-        .snapshots()
-        .listen((event) {
-          final data = event.data();
-          if (data != null) myUser.value = UserModel.fromJson(data);
-        });
-  }
-
   @override
   void onClose() {
-    _userSubscription?.cancel();
+    unawaited(_profileSubscription?.cancel());
     super.onClose();
   }
 }
