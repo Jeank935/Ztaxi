@@ -2,7 +2,7 @@
 
 Aplicación móvil de pasajeros y conductores para Zamora, Ecuador. Se mantiene Flutter como plataforma, con Android como primera prueba y compatibilidad iOS por validar.
 
-El trabajo actual integra mapas y selección de puntos. Se conserva acceso simulado antes del mapa por decisión del usuario. El servidor, SMS, despacho, conductores y monetización se implementarán por etapas; no son prestaciones operativas de esta demo.
+Estado (5 de diciembre de 2026): la demo tiene mapa, selección de puntos, rutas y un viaje simulado, con acceso simulado antes del mapa por decisión del usuario. El modo con servidor tiene acceso real (pasajeros anónimos, taxistas por SMS) y el registro de taxistas con aprobación de un administrador. Los viajes reales, el despacho y el cobro de la suscripción llegan por etapas.
 
 Preferencias confirmadas: interfaz sencilla en español, mapa oscuro gris azulado, pocas etiquetas y puntos de referencia útiles; selección de ubicaciones en el mapa, licencias que permitan uso comercial conservando los avisos.
 
@@ -17,3 +17,14 @@ Nombre e identificador (5 de diciembre de 2026): la app todavía no tiene nombre
 Aspecto del seguimiento: se busca un acabado premium (taxi visto desde arriba que gira con la ruta, movimiento fluido, ruta que se acorta detrás del taxi, cámara que lo acompaña), no figuras básicas.
 
 La autorización vigente es integrar MapLibre nativo, sin reescribir la aplicación a React ni convertir mapcn en una WebView. Los cambios locales preexistentes en el lockfile y registradores de plugins se guardaron en `../migration-backups/ztaxi-before-maplibre.patch` antes de resolver las nuevas dependencias.
+
+## Modelo de negocio (decisión del 5 de diciembre de 2026)
+
+- **Quién paga:** cada taxista, con una **suscripción mensual de unos $10**. Los taxistas vienen de **varias cooperativas** de Zamora, así que no se negocia con una sola cooperativa: se cobra a cada taxista.
+- **El pasajero no paga nada.** Sin pasajeros no hay nada que venderle al taxista.
+- **Sin comisión por viaje:** el pago es en efectivo y la app no conoce el precio, así que no hay forma de calcular ni retener una comisión.
+- **Ingreso de referencia:** con los ~91 taxistas del piloto, $10 × 91 = unos $910 al mes si todos pagan.
+- **Costos fijos de referencia:** Play Store $25 una sola vez; App Store $99 al año solo si se publica en iOS; Firebase empieza en el plan gratis (las fotos de los taxistas necesitan el plan Blaze, gratis dentro de su cuota pero pide tarjeta); un servidor propio de rutas unos $5–10 al mes cuando se deje el servidor de demostración de OSRM.
+- **En la app:** el registro de taxista pide **cooperativa y número de unidad**, y un administrador lo aprueba después de confirmarlo con la cooperativa. Al principio la suscripción se cobra **fuera de la app** (transferencia o efectivo), sin pasarela de pagos ni sus comisiones; el administrador anotará hasta cuándo está pagada en un campo que la app no puede escribir. Que un taxista sin suscripción vigente no reciba pedidos llega con los viajes reales.
+- **Legal:** la app solo conecta con taxis de cooperativas con permiso de operación, como hace Ktaxi en Loja. Falta confirmar con el municipio de Zamora si hay alguna ordenanza sobre plataformas.
+- **Por definir:** si hay un piloto gratis al comienzo y cuánto dura, cómo se cobra (transferencia, efectivo o depósito), qué pasa si un taxista no paga y desde cuándo se cobra.
