@@ -91,3 +91,7 @@ coverage/
 **/key.properties
 *.jks
 *.keystore
+
+# Prueba de reglas de Firestore (tool/rules_test)
+node_modules/
+firestore-debug.log

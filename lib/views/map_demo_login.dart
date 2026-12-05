@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../auth/demo_phone_auth_service.dart';
+import '../driver/driver_onboarding_screen.dart';
+import '../driver/driver_repository.dart';
+import '../driver/verification_pending_screen.dart';
 import '../home.dart';
 import 'phone_login_screen.dart';
 
@@ -20,10 +23,42 @@ class MapDemoLogin extends StatelessWidget {
         Navigator.push(
           context,
           MaterialPageRoute<void>(
-            builder: (_) => const HomeScreen(demoMode: true),
+            builder:
+                (routeContext) => HomeScreen(
+                  demoMode: true,
+                  onDriverAccess: () => _openDemoRegistration(routeContext),
+                ),
           ),
         ),
       );
     },
+  );
+}
+
+/// Registro de taxista de la demo: se guarda solo en memoria y nadie lo
+/// revisa.
+void _openDemoRegistration(BuildContext context) {
+  final navigator = Navigator.of(context);
+  unawaited(
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder:
+            (_) => DriverOnboardingScreen(
+              repository: InMemoryDriverRepository(),
+              demoMode: true,
+              onSubmitted: () async {
+                unawaited(
+                  navigator.pushReplacement(
+                    MaterialPageRoute<void>(
+                      builder:
+                          (_) =>
+                              const VerificationPendingScreen(demoMode: true),
+                    ),
+                  ),
+                );
+              },
+            ),
+      ),
+    ),
   );
 }

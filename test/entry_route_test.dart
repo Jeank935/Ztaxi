@@ -23,14 +23,51 @@ void main() {
     );
   });
 
-  test('a verified phone account is always a driver', () {
+  test('a driver without a registration is asked to register', () {
     expect(
       entryRouteFor(isAnonymous: false, profile: null),
-      EntryRoute.driverHome,
+      EntryRoute.driverRegistration,
     );
     expect(
       entryRouteFor(isAnonymous: false, profile: {'name': 'Luis'}),
+      EntryRoute.driverRegistration,
+    );
+  });
+
+  test('a registered driver waits until an administrator approves', () {
+    expect(
+      entryRouteFor(
+        isAnonymous: false,
+        profile: {'name': 'Luis', 'driver_status': 'pendiente'},
+      ),
+      EntryRoute.driverPending,
+    );
+  });
+
+  test('an approved driver reaches the driver screen', () {
+    expect(
+      entryRouteFor(
+        isAnonymous: false,
+        profile: {'name': 'Luis', 'driver_status': 'aprobado'},
+      ),
       EntryRoute.driverHome,
+    );
+  });
+
+  test('an unknown status is treated as not registered', () {
+    expect(
+      entryRouteFor(isAnonymous: false, profile: {'driver_status': 'otro'}),
+      EntryRoute.driverRegistration,
+    );
+  });
+
+  test('a passenger account never becomes a driver by its profile', () {
+    expect(
+      entryRouteFor(
+        isAnonymous: true,
+        profile: {'name': 'Ana', 'driver_status': 'aprobado'},
+      ),
+      EntryRoute.passengerHome,
     );
   });
 }

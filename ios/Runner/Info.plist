@@ -4,6 +4,10 @@
 <dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Ztaxi usa tu ubicación para proponer el punto de recogida.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Ztaxi usa la cámara para la foto de tu registro de conductor.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Ztaxi usa tus fotos para el registro de conductor.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

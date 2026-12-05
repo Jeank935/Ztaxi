@@ -1,17 +1,16 @@
 import 'dart:async';
 import 'dart:developer';
-import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:path/path.dart' as path;
 
 import '../auth/entry_route.dart';
 import '../auth/firebase_phone_auth_service.dart';
-import '../driver/car_registration/car_registration_template.dart';
+import '../driver/driver_onboarding_screen.dart';
+import '../driver/firestore_driver_repository.dart';
+import '../driver/verification_pending_screen.dart';
 import '../home.dart';
 import '../models/user_model/user_model.dart';
 import '../views/driver_welcome_screen.dart';
@@ -23,20 +22,17 @@ import '../views/phone_login_screen.dart';
 ///
 /// Pasajeros: cuenta anónima de Firebase, sin pantallas de acceso; solo
 /// dicen su nombre y, si quieren, un celular de contacto.
-/// Taxistas: entran con su celular verificado por SMS.
+/// Taxistas: entran con su celular verificado por SMS, se registran y
+/// esperan a que un administrador los apruebe.
 class AuthController extends GetxController {
   /// Si Firestore no confirma un guardado en este tiempo, se avisa a la
   /// persona en vez de dejarla esperando (el guardado sigue en cola).
   static const _saveTimeout = Duration(seconds: 15);
 
   final myUser = UserModel().obs;
-  final isProfileUploading = false.obs;
-  final isCarEntryUploading = false.obs;
-
-  /// Flujo heredado de registro de conductores (pantalla de decisión).
-  bool isLoginAsDriver = false;
 
   Future<void>? _opening;
+  EntryRoute? _route;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
   _profileSubscription;
 
@@ -55,16 +51,32 @@ class AuthController extends GetxController {
     if (user == null) throw FirebaseAuthException(code: 'user-not-found');
     final profile = (await _users.doc(user.uid).get()).data();
     if (profile != null) myUser.value = UserModel.fromJson(profile);
-    _listenToProfile(user.uid);
     final route = entryRouteFor(
       isAnonymous: user.isAnonymous,
       profile: profile,
     );
+    _route = route;
+    _listenToProfile(user);
+    _show(route, user);
+  }
+
+  void _show(EntryRoute route, User user) {
+    _route = route;
     switch (route) {
       case EntryRoute.passengerOnboarding:
         Get.offAll(() => _passengerProfile(isOnboarding: true));
       case EntryRoute.passengerHome:
         Get.offAll(_passengerHome);
+      case EntryRoute.driverRegistration:
+        Get.offAll(
+          () => DriverOnboardingScreen(
+            repository: FirestoreDriverRepository(),
+            onSubmitted: openSession,
+            onSignOut: signOut,
+          ),
+        );
+      case EntryRoute.driverPending:
+        Get.offAll(() => VerificationPendingScreen(onSignOut: signOut));
       case EntryRoute.driverHome:
         Get.offAll(
           () => DriverWelcomeScreen(
@@ -102,6 +114,7 @@ class AuthController extends GetxController {
   Future<void> signOut() async {
     await _profileSubscription?.cancel();
     _profileSubscription = null;
+    _route = null;
     myUser.value = UserModel();
     await FirebaseAuth.instance.signOut();
     Get.offAll(() => const LiveEntry());
@@ -127,12 +140,16 @@ class AuthController extends GetxController {
     );
   }
 
-  void _listenToProfile(String uid) {
+  void _listenToProfile(User user) {
     unawaited(_profileSubscription?.cancel());
-    _profileSubscription = _users.doc(uid).snapshots().listen(
+    _profileSubscription = _users.doc(user.uid).snapshots().listen(
       (snapshot) {
         final data = snapshot.data();
         if (data != null) myUser.value = UserModel.fromJson(data);
+        final metadata = snapshot.metadata;
+        if (!metadata.hasPendingWrites && !metadata.isFromCache) {
+          _followDriverStatus(user, data);
+        }
       },
       onError:
           (Object error) =>
@@ -140,59 +157,14 @@ class AuthController extends GetxController {
     );
   }
 
-  // --- Registro heredado de conductores (se rehace en la etapa 2) ---
-
-  storeDriverProfile(
-    File? selectedImage,
-    String name,
-    String email, {
-    String url = '',
-  }) async {
-    String urlNew = url;
-    if (selectedImage != null) {
-      urlNew = await uploadImage(selectedImage);
-    }
-    String uid = FirebaseAuth.instance.currentUser!.uid;
-    FirebaseFirestore.instance
-        .collection('users')
-        .doc(uid)
-        .set({
-          'image': urlNew,
-          'name': name,
-          'email': email,
-          'isDriver': true,
-        }, SetOptions(merge: true))
-        .then((value) {
-          isProfileUploading(false);
-
-          Get.off(() => CarRegistrationTemplate());
-        });
-  }
-
-  Future<bool> uploadCarEntry(Map<String, dynamic> carData) async {
-    bool isUploaded = false;
-    String uid = FirebaseAuth.instance.currentUser!.uid;
-
-    await FirebaseFirestore.instance
-        .collection('users')
-        .doc(uid)
-        .set(carData, SetOptions(merge: true));
-
-    isUploaded = true;
-
-    return isUploaded;
-  }
-
-  uploadImage(File image) async {
-    String imageUrl = '';
-    String fileName = path.basename(image.path);
-    var reference = FirebaseStorage.instance.ref().child('users/$fileName');
-    UploadTask uploadTask = reference.putFile(image);
-    TaskSnapshot taskSnapshot = await uploadTask.whenComplete(() => null);
-    await taskSnapshot.ref.getDownloadURL().then((value) {
-      imageUrl = value;
-    });
-    return imageUrl;
+  /// Cuando el servidor confirma un cambio en el estado del taxista (se
+  /// guardó su registro, un administrador lo aprobó o le retiró la
+  /// aprobación), su pantalla cambia sola. No se usan datos del caché del
+  /// teléfono, que pueden estar viejos.
+  void _followDriverStatus(User user, Map<String, dynamic>? profile) {
+    if (user.isAnonymous) return;
+    final next = entryRouteFor(isAnonymous: false, profile: profile);
+    if (next != _route) _show(next, user);
   }
 
   @override

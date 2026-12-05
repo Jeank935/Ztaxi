@@ -1,0 +1,13 @@
+{
+  "name": "ztaxi-firestore-rules-test",
+  "private": true,
+  "type": "module",
+  "description": "Prueba firestore.rules contra el emulador de Firestore. Ver tool/rules_test/README.md.",
+  "scripts": {
+    "test": "cd ../.. && firebase emulators:exec --only firestore --project demo-ztaxi \"node tool/rules_test/rules.test.mjs firestore.rules\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.4.0"
+  }
+}

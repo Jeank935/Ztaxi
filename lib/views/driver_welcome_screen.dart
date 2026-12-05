@@ -4,8 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../auth/ecuador_phone.dart';
 
-/// Pantalla provisional del taxista: confirma que su número quedó
-/// verificado. Conectarse y recibir pedidos llega en la etapa 2.
+/// Pantalla provisional del taxista aprobado. Conectarse y recibir pedidos
+/// llega en la etapa 2.
 class DriverWelcomeScreen extends StatelessWidget {
   const DriverWelcomeScreen({
     super.key,
@@ -32,7 +32,7 @@ class DriverWelcomeScreen extends StatelessWidget {
             const Text('Acceso para taxistas'),
             const SizedBox(height: 48),
             Text(
-              'Tu número quedó verificado.',
+              'Tu cuenta está aprobada.',
               style: Theme.of(
                 context,
               ).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700),
