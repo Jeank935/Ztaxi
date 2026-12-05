@@ -1,6 +1,6 @@
 {
-    "name": "elite_taxi_app",
-    "short_name": "elite_taxi_app",
+    "name": "Ztaxi",
+    "short_name": "Ztaxi",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

@@ -16,6 +16,14 @@ class TripSelection {
   bool get isComplete =>
       pickup != null && destination != null && pickup != destination;
 
+  /// A taxi only needs the pickup: the destination is optional and can be
+  /// told to the driver. If one is set it must differ from the pickup.
+  bool get canRequest =>
+      pickup != null && (destination == null || destination != pickup);
+
+  TripSelection withoutDestination() =>
+      TripSelection(pickup: pickup, target: SelectionTarget.pickup);
+
   TripSelection selecting(SelectionTarget value) =>
       TripSelection(pickup: pickup, destination: destination, target: value);
 

@@ -13,6 +13,8 @@ Este repositorio contiene la base Flutter original, pendiente de adaptar y valid
 
 ## Trabajo pendiente antes de un piloto
 
-El código de origen tiene funciones incompletas y problemas conocidos: la solicitud de viajes y el acceso real necesitan trabajo, y el código heredado de tarjetas guarda número y CVV en Firestore. La nueva pantalla de MapLibre permite revisar puntos y no presenta una solicitud de taxi ni ofrece pagos. No usar datos de tarjetas reales; sustituir ese flujo por una pasarela con tokenización antes de habilitar pagos.
+El código de origen tiene funciones incompletas y problemas conocidos: la solicitud de viajes y el acceso real necesitan trabajo. Se retiraron las pantallas heredadas de tarjetas y el código que guardaba número y CVV en Firestore (colección `users/{uid}/cards`), junto con la dependencia `flutter_credit_card`. Si un proyecto de Firebase llegó a usar esa colección, sus datos deben borrarse. Los pagos con tarjeta, cuando se implementen, deben pasar por una pasarela con tokenización; la app nunca debe guardar número ni CVV.
+
+El paquete Dart se llama `ztaxi`. El `applicationId` de Android (`com.example.elite_taxi_app`) y el bundle de iOS se conservan hasta crear el proyecto propio de Firebase, porque deben coincidir con él y no pueden cambiarse después de publicar en las tiendas.
 
 Consulta `SETUP.md` para la guía original. No se ha validado en esta importación el inicio de sesión, los viajes ni los pagos con servicios reales.
