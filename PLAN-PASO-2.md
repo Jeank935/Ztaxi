@@ -1,0 +1,204 @@
+# Paso 2: viajes reales (en discusión)
+
+Notas de las conversaciones del 5 de diciembre de 2026. **Nada de esto está implementado ni decidido.** Lo que se decida pasa a `PRODUCT.md`.
+
+## Costos
+
+- **Ingreso:** suscripción de $10 al mes por taxista (confirmado). Con los ~91 taxistas del piloto, unos $910 al mes si todos pagan.
+- **Pago único:** Play Store $25. App Store $99 al año solo si se publica en iPhone (hace falta una Mac).
+- **Costo mensual mínimo sin perder funciones:**
+
+| Qué | Al mes |
+|---|---|
+| Ingreso de taxistas con Google y de pasajeros anónimos | $0 |
+| Firebase: datos, ubicación durante los viajes, notificaciones | $0–3 |
+| Servidor de rutas propio en la máquina gratis de Google Cloud (`us-east1`) | $0 |
+| Direcciones: Nominatim público con caché mientras el volumen sea bajo | $0 |
+| Fotos de documentos (5 GB gratis en Cloud Storage) | $0 |
+| Política de privacidad en Firebase Hosting | $0 |
+| **Total** | **$0–3** |
+
+- **Plan Blaze:** hace falta para las fotos y para Cloud Functions. Es gratis dentro de las cuotas, pero pide tarjeta. Al activarlo, poner una alerta de presupuesto de $5–10. La alerta solo avisa, no corta el servicio.
+- **Lo que podría disparar la cuenta:** que los taxis disponibles manden su ubicación cada pocos segundos y que cada pasajero reciba la posición exacta de todos. Eso costaría $50 o más al mes. Con el diseño de la sección de ubicación queda en ~$1.
+- **Impuestos (confirmar con un contador):**
+  - IVA 15%: decidir si los $10 lo incluyen (quedan unos $8,70) o si se cobran $11,50.
+  - Para facturar hacen falta RUC y firma electrónica, que cuesta unos $20–30 al año.
+  - Con unos $11.000 al año quizás aplique el régimen RIMPE.
+
+## Servidor de rutas y direcciones
+
+- **Hoy:** la app usa el servidor de demostración de OSRM, que mantienen voluntarios. Permite máximo 1 consulta por segundo, no admite uso intensivo y se puede cortar sin aviso. No sirve para producción.
+- **OSRM es de código abierto (licencia BSD) y permite uso comercial si lo alojamos nosotros.** Seguimos con OSRM: la app ya lo usa y solo cambia la dirección del servidor (`ZTAXI_OSRM_URL`).
+
+| Motor | Uso comercial alojado por nosotros | Nota |
+|---|---|---|
+| **OSRM** | Sí (BSD) | El más rápido. Calcula a la vez cuánto tarda cada taxi en llegar a un punto. **Recomendado.** |
+| Valhalla | Sí (MIT) | Más flexible; no lo necesitamos por ahora |
+| GraphHopper | Sí (Apache 2.0) | Pide más recursos |
+| openrouteservice (servicio externo) | No se pudieron confirmar sus términos comerciales | No depender de él |
+
+- **Dónde alojarlo:**
+  - Gratis: la máquina e2-micro del nivel gratuito de Google Cloud en `us-east1`, la misma región de Firestore. Alcanza para el área de Zamora. Los datos se preparan en una computadora y se suben ya procesados.
+  - Producción: un servidor de 4 GB por $5–8 al mes, con rutas y direcciones de todo Ecuador.
+- **Direcciones:** Nominatim público con caché mientras haya poco uso. Se aloja Nominatim propio cuando crezca (licencia GPL, uso comercial permitido).
+- **Calidad de los datos de Zamora** (OpenStreetMap, área de prueba, consulta del 5 de diciembre de 2026):
+
+| Dato | Cantidad | Qué significa |
+|---|---|---|
+| Tramos de calle | 787 | — |
+| Marcados como una sola vía | 94 | Si falta alguno, la ruta puede mandar al taxi en contra |
+| Con nombre | 367 (47%) | Más de la mitad sale sin nombre |
+| Con número de casa | 4 | En la práctica no hay direcciones con número |
+| Negocios, iglesias, escuelas y similares | 456 | Sirven como referencias |
+
+- **Acciones:**
+  1. Revisar las calles de una sola vía del centro y corregirlas en OpenStreetMap. Con servidor propio, la corrección llega a la app en un día.
+  2. Pedir al pasajero una **referencia** ("casa verde junto a la tienda X"), porque así se dan direcciones en Zamora.
+  3. Que el taxista llame al pasajero al llegar.
+
+## Ubicación de los taxistas (propuesta)
+
+| Momento | Se sube la ubicación |
+|---|---|
+| No disponible | Nunca |
+| Disponible, sin viaje | Cada 30–60 s, **aproximada (~100 m)** y sin datos del taxista, para mostrar los taxis en el mapa |
+| Aceptó un viaje y va a recoger | Cada 5 s, para que el pasajero lo vea llegar |
+| Con el pasajero a bordo | Cada 30 s |
+| Terminó el viaje | Se deja de compartir |
+
+- **Asignación como la radio de la cooperativa:**
+  - El pedido aparece primero a los taxis a menos de 1 km, a los 15 s se amplía a 3 km y después a todos.
+  - El primero que acepta se lo lleva, y la base de datos impide que dos taxis lo tomen.
+  - Cada celular calcula su propia distancia al pedido.
+- **Qué ve el pasajero antes de pedir** (acordado: como en Uber):
+  - Los taxis disponibles cerca, como íconos que se mueven suavemente entre actualizaciones.
+  - "El taxi más cercano llega en ~4 min", calculado con una ruta de OSRM desde el más cercano.
+  - Si no hay taxis, "No hay taxis disponibles cerca ahora".
+- **Cuidados para proteger a los taxistas** (llevan efectivo):
+  - El celular del taxista redondea la posición a ~100 m antes de subirla. La posición exacta no sale del teléfono mientras espera.
+  - Los íconos del mapa no muestran nombre, placa ni unidad.
+  - Un taxi en carrera desaparece del mapa, para que nadie siga a un taxi con pasajero.
+  - Los íconos sin actualizar en 2 minutos se ocultan.
+- **Qué ve el pasajero al asignarse el viaje:** su taxi en vivo y exacto, con placa, color, número de unidad y cooperativa.
+- **Costo:** unos 40.000 registros de ubicación al día con 30 taxis disponibles durante 12 horas, más lo que lee cada pasajero mientras tiene el mapa abierto (unos minutos por pedido). Queda en ~$1 al mes.
+- **Privacidad:**
+  - No se guarda el recorrido de nadie, solo el inicio y el fin de cada viaje.
+  - La Ley Orgánica de Protección de Datos Personales trata la ubicación como dato personal y pide recoger solo lo necesario. El taxista lo acepta en los términos.
+- **Señal irregular:** durante un viaje, si el taxi no manda su ubicación en 90 s, el pasajero ve "sin señal" en lugar de una posición vieja.
+- **Celular del taxista:**
+  - Mientras comparte la ubicación, Android exige una notificación fija.
+  - En Xiaomi y Samsung hay que desactivar el ahorro de batería para Ztaxi.
+  - Se pide un celular con Google Play. Algunos Huawei no lo tienen.
+- **Dónde se guarda:** en Firestore, que ya tiene reglas y pruebas. Realtime Database solo si hubiera muchos más taxistas.
+
+## Ingreso de taxistas: Google en vez de SMS (propuesta)
+
+| Opción | Costo | Para el taxista |
+|---|---|---|
+| SMS (lo que hay hoy) | $0,12–0,34 por SMS a Ecuador | Fácil, pero necesita Blaze, habilitar Ecuador en la política de regiones de SMS y cuidarse del fraude con SMS |
+| Correo + contraseña | $0 | Olvida la contraseña; más soporte |
+| Enlace al correo | $0 | Tiene que salir de la app y abrir el correo. En Android necesita configuración extra. |
+| **Google** ("Continuar con Google") | **$0** | **Un toque.** Todo Android con Play Store ya tiene una cuenta de Google. |
+
+- **Ventajas de Google:**
+  - No hay costo por mensaje.
+  - No hay riesgo de fraude con SMS.
+  - No dependemos de las operadoras.
+  - Funciona en el plan gratis.
+- **Lo que se pierde: el celular verificado automáticamente.** Se compensa así:
+  - El registro pide el celular como un campo más.
+  - El administrador lo confirma con la cooperativa o con una llamada antes de aprobar.
+- **Cambios en la app:**
+  - Botón "Continuar con Google" en lugar de número y código.
+  - La regla reconoce al taxista por haber entrado con Google y no con teléfono.
+  - Campo de celular en el registro, con su límite en las reglas.
+  - Actualizar las pruebas y la demo.
+- **Cada computadora que compile la APK** debe registrar la huella de su firma (SHA-1 y SHA-256) en Firebase, sea con Google o con SMS. La de la computadora principal ya está registrada.
+- **Si se queda el SMS:**
+  1. Activar Blaze.
+  2. Permitir solo Ecuador en la política de regiones de SMS. En proyectos nuevos viene con todos los países bloqueados.
+  3. Probar con chips de Claro, Movistar y CNT.
+
+## Dilemas por decidir
+
+Cada uno tiene opciones y una propuesta. Marquen su decisión o comenten.
+
+### 1. ¿Cómo entra el taxista: Google o SMS?
+
+| Opción | A favor | En contra |
+|---|---|---|
+| **Google** | $0, un toque, sin fraude con SMS, funciona en el plan gratis | El celular no queda verificado solo; lo confirma el administrador al aprobar |
+| SMS (lo que hay hoy) | El celular queda verificado | $0,12–0,34 por SMS, necesita Blaze y la política de regiones, depende de las operadoras |
+
+**Propuesta:** Google, con el celular como campo del registro. Detalle en la sección de ingreso.
+
+### 2. ¿Cómo se cobra la suscripción?
+
+| Opción | A favor | En contra |
+|---|---|---|
+| **Transferencia o efectivo, fuera de la app** | Sin comisiones y sin desarrollo extra | Hay que revisar los pagos a mano |
+| A través de la tesorería de cada cooperativa | Las cooperativas ya cobran cuotas a sus socios; un pago por cooperativa | Depende de que cada cooperativa acepte hacerlo |
+| Pago dentro de la app (pasarela) | Automático | Comisión por pago, más desarrollo y trámites |
+
+**Propuesta:** transferencia o efectivo al inicio. El administrador anota "pagado hasta" en un campo que la app no puede escribir. Si alguna cooperativa ofrece cobrar por sus socios, mejor.
+
+### 3. ¿Los $10 incluyen IVA?
+
+| Opción | Le queda a Ztaxi |
+|---|---|
+| $10 con IVA incluido | ~$8,70 |
+| $10 + IVA = $11,50 | $10 |
+
+**Propuesta:** decidir con un contador junto con el RUC, la firma electrónica y si aplica el RIMPE. Para el taxista, "$10 al mes" es más fácil de vender.
+
+### 4. ¿Hay piloto gratis?
+
+El taxista no va a pagar si todavía no hay pasajeros pidiendo taxis, y sin taxis en la app no llegan pasajeros.
+
+| Opción | A favor | En contra |
+|---|---|---|
+| Sin piloto, se cobra desde el inicio | Ingreso desde el primer mes | Difícil que se registren al principio |
+| **1–2 meses gratis** | Da tiempo a que lleguen pasajeros | Dos meses sin ingreso (el costo es casi $0) |
+| Gratis hasta llegar a cierta cantidad de viajes al mes | El cobro empieza cuando la app ya sirve | Hay que medir y comunicar la meta |
+
+**Propuesta:** 1–2 meses gratis, avisando desde el registro cuándo empieza el cobro.
+
+### 5. ¿Qué pasa si un taxista no paga?
+
+**Propuesta:** 5–7 días de gracia después del vencimiento. Luego deja de recibir pedidos y de aparecer en el mapa hasta que pague. La cuenta y los datos se mantienen. Esto llega con los viajes reales.
+
+### 6. ¿Los taxistas aceptan aparecer en el mapa?
+
+Mientras están disponibles se verían como un ícono aproximado, sin nombre ni placa.
+
+**Propuesta:** preguntarles a algunos taxistas antes de construirlo y explicarlo en el registro.
+
+### 7. ¿Dónde va el servidor de rutas?
+
+| Opción | Costo | Nota |
+|---|---|---|
+| **Máquina gratis de Google Cloud (e2-micro, `us-east1`)** | $0 | Alcanza para el área de Zamora |
+| Servidor de 4 GB (Hetzner, DigitalOcean u otro) | $5–8 al mes | Rutas y direcciones de todo Ecuador |
+
+**Propuesta:** empezar con la máquina gratis y cambiar si crece.
+
+### 8. ¿Cómo evitamos pedidos falsos de pasajeros? (pendiente de conversar)
+
+El pasajero entra sin verificar nada, así que alguien podría hacer pedidos de broma.
+
+**Opciones:**
+- Un solo pedido activo por pasajero.
+- Que el taxista pueda reportar un pedido falso.
+- Pedir verificación solo a quien acumule reportes.
+- App Check, para que solo nuestra app pueda escribir en la base de datos.
+
+## Fuentes
+
+- Política del servidor de demostración de OSRM: https://github.com/Project-OSRM/osrm-backend/wiki/API%20Usage%20Policy y https://routing.openstreetmap.de/about.html
+- Precios de Firebase: https://firebase.google.com/pricing
+- Precios de Firestore: https://cloud.google.com/firestore/pricing
+- Precios de SMS (Identity Platform): https://cloud.google.com/identity-platform/pricing
+- Ingreso por teléfono en Android: https://firebase.google.com/docs/auth/android/phone-auth
+- Regiones de SMS: https://docs.cloud.google.com/identity-platform/docs/admin/sms-regions
+- Nivel gratuito de Google Cloud: https://docs.cloud.google.com/free/docs/free-cloud-features
+- Datos de calles: OpenStreetMap (ODbL), consultados con la API de Overpass.

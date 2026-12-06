@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Ztaxi is a passenger/driver taxi app for Zamora, Ecuador, built on a fork of the MIT-licensed Elite Taxi Flutter app (see `IMPORTACION-ZTAXI.md`). The name "Ztaxi" is provisional. Android is the first target; iOS is not validated yet. It is not production-ready: there are no real trips, dispatch or payments yet.
 
-`PRODUCT.md` (decisions, including the business model), `MAPAS.md` (how to test, server mode, map stack, licenses) and `DESIGN.md` are the current source of truth. `README.md`, `ARCHITECTURE.md`, `SETUP.md` and `CONTRIBUTING.md` describe the original Elite Taxi project. Treat them as historical.
+`PRODUCT.md` (decisions, including the business model), `MAPAS.md` (how to test, server mode, map stack, licenses) and `DESIGN.md` are the current source of truth. `PLAN-PASO-2.md` holds proposals for real trips that are still under discussion; it is not a decision record. `README.md`, `ARCHITECTURE.md`, `SETUP.md` and `CONTRIBUTING.md` describe the original Elite Taxi project. Treat them as historical.
 
 The Dart package is `ztaxi` (`package:ztaxi/...`). The Android `applicationId`/`namespace` (`com.example.elite_taxi_app`) and the iOS bundle ID (`com.example.eliteTaxiApp`) are provisional and registered that way in the Firebase test project. They change when the app has a final name, before publishing.
 
