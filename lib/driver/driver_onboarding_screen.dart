@@ -8,6 +8,7 @@ import 'driver_application.dart';
 import 'driver_onboarding_steps.dart';
 import 'driver_repository.dart';
 import 'photo_field.dart';
+import '../ui/ztaxi_theme.dart';
 
 enum _Step { personal, vehicle, documents, review }
 
@@ -330,7 +331,7 @@ class _DriverOnboardingScreenState extends State<DriverOnboardingScreen> {
             child: Text(
               'Modo demo · el registro no se envía a ningún servidor',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: Color(0xff52615a)),
+              style: TextStyle(fontSize: 12, color: ZColors.muted),
             ),
           ),
       ],

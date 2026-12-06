@@ -3,8 +3,9 @@ import 'package:flutter/services.dart';
 
 import 'driver_application.dart';
 import 'photo_field.dart';
+import '../ui/ztaxi_theme.dart';
 
-const _mutedText = Color(0xff52615a);
+const _mutedText = ZColors.muted;
 const _fieldGap = SizedBox(height: 12);
 
 class StepHeader extends StatelessWidget {

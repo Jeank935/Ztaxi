@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'driver_application.dart';
+import '../ui/ztaxi_theme.dart';
 
 enum PhotoOrigin { camera, gallery }
 
@@ -59,7 +60,7 @@ class PhotoField extends StatelessWidget {
           ),
         ),
         if (helperText case final helper?)
-          Text(helper, style: const TextStyle(color: Color(0xff52615a))),
+          Text(helper, style: const TextStyle(color: ZColors.muted)),
         const SizedBox(height: 8),
         Row(
           children: [
@@ -70,7 +71,7 @@ class PhotoField extends StatelessWidget {
                 child:
                     current == null
                         ? const ColoredBox(
-                          color: Color(0xffedf2ee),
+                          color: ZColors.field,
                           child: Icon(Icons.photo_camera_outlined),
                         )
                         : Image.memory(

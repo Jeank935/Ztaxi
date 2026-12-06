@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../auth/ecuador_phone.dart';
+import '../ui/ztaxi_widgets.dart';
 
 /// Lo que el pasajero comparte: su nombre y, si quiere, un celular de
 /// contacto (sin verificar). No hay contraseña ni SMS: la cuenta anónima de
@@ -112,16 +113,8 @@ class _PassengerProfileScreenState extends State<PassengerProfileScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (widget.isOnboarding) ...[
-                    const Text(
-                      'Ztaxi',
-                      style: TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text('Muévete por Zamora.'),
-                    const SizedBox(height: 48),
+                    const BrandHeader(),
+                    const SizedBox(height: 40),
                     Text(
                       '¿Cómo te llamas?',
                       style: Theme.of(context).textTheme.headlineMedium

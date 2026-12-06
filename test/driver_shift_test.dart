@@ -1,0 +1,378 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ztaxi/driver/driver_shift.dart';
+import 'package:ztaxi/driver/nearby_requests.dart';
+import 'package:ztaxi/maps/geo_coordinate.dart';
+import 'package:ztaxi/maps/location_service.dart';
+import 'package:ztaxi/trips/in_memory_trips.dart';
+import 'package:ztaxi/trips/nearby_taxis.dart';
+import 'package:ztaxi/trips/trip.dart';
+import 'package:ztaxi/trips/trip_repository.dart';
+
+import 'support/trip_fakes.dart';
+
+/// The driver waits at the pickup used by most tests.
+const _exact = GeoCoordinate(-4.06912, -78.95678);
+
+class _Setup {
+  _Setup(FakeAsync async, {LocationUnavailable? blocked})
+    : now = clockOf(async),
+      tracker = FakeTracker(blocked: blocked) {
+    store = InMemoryTripStore(now: now);
+  }
+
+  final DateTime Function() now;
+  final FakeTracker tracker;
+  late final InMemoryTripStore store;
+  final routes = FakeRoutes();
+
+  DriverShift shift({String uid = 'd1'}) => DriverShift(
+    trips: store.driver(uid),
+    availability: store.availability(uid),
+    tracker: tracker,
+    routes: routes,
+    card: driverCard,
+    now: now,
+  );
+
+  PassengerTrips passenger(String uid) => store.passenger(uid, name: 'Ana');
+
+  String request(FakeAsync async, GeoCoordinate at, {String uid = 'p1'}) {
+    String? id;
+    unawaited(
+      passenger(uid).request(TripRequest(pickup: at)).then((v) => id = v),
+    );
+    async.flushMicrotasks();
+    return id ?? fail('request not sent');
+  }
+
+  int writes(String prefix) =>
+      store.writes.where((w) => w.startsWith(prefix)).length;
+}
+
+DriverShift _online(_Setup setup, FakeAsync async) {
+  final shift = setup.shift();
+  unawaited(shift.goOnline());
+  async.flushMicrotasks();
+  setup.tracker.move(_exact);
+  async.flushMicrotasks();
+  return shift;
+}
+
+void main() {
+  group('requestsFor', () {
+    Trip trip(String id, GeoCoordinate at, DateTime? created) => Trip(
+      id: id,
+      status: TripStatus.searching,
+      pickup: at,
+      passengerName: 'Ana',
+      createdAt: created,
+    );
+
+    test('reaches farther the longer nobody takes the request', () {
+      final requests = [trip('near', near, start), trip('far', far, start)];
+      List<String> visibleAt(Duration age) => [
+        for (final r in requestsFor(
+          driver: pickup,
+          open: requests,
+          now: start.add(age),
+        ))
+          r.trip.id,
+      ];
+      expect(visibleAt(Duration.zero), ['near']);
+      expect(visibleAt(const Duration(seconds: 16)), ['near', 'far']);
+      expect(visibleAt(const Duration(minutes: 4)), isEmpty);
+    });
+
+    test('skips dismissed, unconfirmed and other drivers\' trips', () {
+      final open = [
+        trip('dismissed', near, start),
+        trip('pending', near, null),
+        Trip(
+          id: 'taken',
+          status: TripStatus.accepted,
+          pickup: near,
+          passengerName: 'Beto',
+          createdAt: start,
+        ),
+        trip('ok', pickup, start),
+      ];
+      final visible = requestsFor(
+        driver: pickup,
+        open: open,
+        now: start,
+        dismissed: {'dismissed'},
+      );
+      expect([for (final r in visible) r.trip.id], ['ok']);
+      expect(visible.single.distanceMeters, lessThan(1));
+    });
+
+    test('a phone clock slightly ahead does not hide new requests', () {
+      final visible = requestsFor(
+        driver: pickup,
+        open: [trip('new', near, start.add(const Duration(seconds: 5)))],
+        now: start,
+      );
+      expect(visible, hasLength(1));
+    });
+  });
+
+  group('approximate positions', () {
+    test('round to about 110 m and 45 degrees', () {
+      expect(approximatePosition(_exact), const GeoCoordinate(-4.069, -78.957));
+      expect(approximateHeading(22), 0);
+      expect(approximateHeading(23), 45);
+      expect(approximateHeading(350), 0);
+    });
+
+    test('taxis that stopped reporting disappear', () {
+      final taxis = [
+        AvailableTaxi(id: 'a', position: near, heading: 0, updatedAt: start),
+        AvailableTaxi(
+          id: 'b',
+          position: far,
+          heading: 0,
+          updatedAt: start.subtract(const Duration(minutes: 6)),
+        ),
+      ];
+      final fresh = freshTaxis(taxis, start);
+      expect([for (final t in fresh) t.id], ['a']);
+      expect(nearestTaxi(taxis, pickup)?.id, 'a');
+    });
+  });
+
+  test('online, the map gets only an approximate position', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final shift = _online(setup, async);
+      expect(shift.online, isTrue);
+      final published = setup.store.available['d1'];
+      expect(published?.position, const GeoCoordinate(-4.069, -78.957));
+      expect(published?.position, isNot(_exact));
+
+      // Small moves inside the same cell are not sent.
+      setup.tracker.move(const GeoCoordinate(-4.06915, -78.95671));
+      async.elapse(const Duration(seconds: 20));
+      expect(setup.writes('available'), 1);
+
+      // A new cell is sent, but at most once a minute.
+      setup.tracker.move(near);
+      async.flushMicrotasks();
+      expect(setup.writes('available'), 1);
+      async.elapse(const Duration(seconds: 45));
+      expect(setup.writes('available'), 2);
+      expect(setup.store.available['d1']?.position, approximatePosition(near));
+
+      // A heartbeat keeps a stopped taxi on the map.
+      async.elapse(const Duration(minutes: 2));
+      expect(setup.writes('available'), 3);
+
+      unawaited(shift.goOffline());
+      async.flushMicrotasks();
+      expect(setup.store.available, isEmpty);
+      expect(setup.tracker.listening, isFalse);
+      shift.dispose();
+    });
+  });
+
+  test('blocked location keeps the driver offline and offers settings', () {
+    fakeAsync((async) {
+      final setup = _Setup(
+        async,
+        blocked: const LocationUnavailable(
+          'El permiso de ubicación está bloqueado. Actívalo en Ajustes.',
+          canOpenSettings: true,
+        ),
+      );
+      final shift = setup.shift();
+      unawaited(shift.goOnline());
+      async.flushMicrotasks();
+      expect(shift.online, isFalse);
+      expect(shift.notice, contains('bloqueado'));
+      expect(shift.canOpenSettings, isTrue);
+      expect(setup.store.available, isEmpty);
+      shift.dispose();
+    });
+  });
+
+  test('nearby requests come first; farther ones after a while', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final shift = _online(setup, async);
+      setup.request(async, near, uid: 'p1');
+      setup.request(async, far, uid: 'p2');
+      expect(shift.requests, hasLength(1));
+      async.elapse(const Duration(seconds: 31));
+      expect(shift.requests, hasLength(2));
+      expect(shift.requests.first.trip.pickup, near);
+
+      shift.dismiss(shift.requests.first.trip.id);
+      expect(shift.requests.single.trip.pickup, far);
+      shift.dispose();
+    });
+  });
+
+  test('a whole trip: accept, arrive, ride and finish', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final shift = _online(setup, async);
+      final id = setup.request(async, near);
+
+      unawaited(shift.accept(id));
+      async.flushMicrotasks();
+      expect(shift.trip?.status, TripStatus.accepted);
+      expect(shift.requests, isEmpty);
+      expect(
+        setup.store.available,
+        isEmpty,
+        reason: 'busy taxis leave the map',
+      );
+      // The passenger sees the exact position, not the approximate one.
+      expect(setup.store.trip(id)?.driverPosition, _exact);
+      expect(setup.store.trip(id)?.driver?.plate, 'ZAB-1234');
+      expect(shift.route, [_exact, near]);
+      expect(shift.etaSeconds, 180);
+
+      final shared = setup.writes('position');
+      async.elapse(const Duration(seconds: 5));
+      expect(setup.writes('position'), greaterThan(shared));
+
+      unawaited(shift.arrived());
+      async.flushMicrotasks();
+      expect(shift.trip?.status, TripStatus.arrived);
+      unawaited(shift.startRide());
+      async.flushMicrotasks();
+      expect(shift.trip?.status, TripStatus.onBoard);
+      unawaited(shift.finishRide());
+      async.flushMicrotasks();
+      expect(shift.trip, isNull);
+      expect(shift.notice, contains('Viaje terminado'));
+      expect(shift.online, isTrue);
+      expect(setup.store.available, isNotEmpty, reason: 'back on the map');
+      shift.dispose();
+    });
+  });
+
+  test('a request another taxi took shows why and disappears', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final shift = _online(setup, async);
+      final id = setup.request(async, near);
+      unawaited(setup.store.driver('d2').accept(id, driverCard));
+      // This phone has not heard about it yet.
+      unawaited(shift.accept(id));
+      async.flushMicrotasks();
+      expect(shift.trip, isNull);
+      expect(shift.notice, const TripTaken().message);
+      expect(shift.requests, isEmpty);
+      shift.dispose();
+    });
+  });
+
+  test('the passenger cancels: the driver is told and waits again', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final shift = _online(setup, async);
+      final id = setup.request(async, near);
+      unawaited(shift.accept(id));
+      async.flushMicrotasks();
+      unawaited(setup.passenger('p1').cancel(id));
+      async.flushMicrotasks();
+      expect(shift.trip, isNull);
+      expect(shift.notice, 'El pasajero canceló el viaje.');
+      expect(shift.online, isTrue);
+      shift.dispose();
+    });
+  });
+
+  test('cannot go offline during a trip; can cancel before pickup', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final shift = _online(setup, async);
+      final id = setup.request(async, near);
+      unawaited(shift.accept(id));
+      async.flushMicrotasks();
+      unawaited(shift.goOffline());
+      async.flushMicrotasks();
+      expect(shift.online, isTrue);
+
+      unawaited(shift.cancelTrip());
+      async.flushMicrotasks();
+      expect(setup.store.trip(id)?.status, TripStatus.cancelledByDriver);
+      expect(shift.trip, isNull);
+      shift.dispose();
+    });
+  });
+
+  test('cannot disconnect while an accept waits for the server', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final shift = _online(setup, async);
+      final id = setup.request(async, near);
+      unawaited(shift.accept(id));
+      expect(shift.busy, isTrue);
+      unawaited(shift.goOffline());
+      async.flushMicrotasks();
+      expect(shift.trip?.id, id);
+      expect(shift.online, isTrue);
+      expect(setup.tracker.listening, isTrue, reason: 'still sharing position');
+      shift.dispose();
+    });
+  });
+
+  test('a request snapshot arriving after the accept is ignored', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final shift = _online(setup, async);
+      final id = setup.request(async, near);
+      unawaited(shift.accept(id));
+      async.flushMicrotasks();
+      final trip = setup.store.trip(id);
+      // An old cached copy of the request, still searching.
+      setup.store.put(trip!.copyWith(status: TripStatus.searching));
+      async.flushMicrotasks();
+      expect(shift.trip?.status, TripStatus.accepted);
+      shift.dispose();
+    });
+  });
+
+  test('connecting twice at once follows the GPS once', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final shift = setup.shift();
+      unawaited(shift.resume());
+      unawaited(shift.goOnline());
+      unawaited(shift.goOnline());
+      async.flushMicrotasks();
+      expect(setup.tracker.watches, 1);
+      unawaited(shift.goOffline());
+      async.flushMicrotasks();
+      expect(setup.tracker.listening, isFalse);
+      shift.dispose();
+    });
+  });
+
+  test('picks up the open trip after the app restarts', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final first = _online(setup, async);
+      final id = setup.request(async, near);
+      unawaited(first.accept(id));
+      async.flushMicrotasks();
+      first.dispose();
+
+      final again = setup.shift();
+      unawaited(again.resume());
+      async.flushMicrotasks();
+      expect(again.trip?.id, id);
+      setup.tracker.move(_exact);
+      async.flushMicrotasks();
+      unawaited(again.arrived());
+      async.flushMicrotasks();
+      expect(setup.store.trip(id)?.status, TripStatus.arrived);
+      again.dispose();
+    });
+  });
+}

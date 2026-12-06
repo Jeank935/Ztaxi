@@ -1,6 +1,51 @@
 # Paso 2: viajes reales (en discusión)
 
-Notas de las conversaciones del 5 de diciembre de 2026. **Nada de esto está implementado ni decidido.** Lo que se decida pasa a `PRODUCT.md`.
+Notas de las conversaciones del 5 de diciembre de 2026. Lo que se decida pasa a `PRODUCT.md`. La parte de viajes ya está en el código (ver abajo); los dilemas siguen sin decidir.
+
+## Qué ya está en el código
+
+Hecho el 5 de diciembre de 2026, siguiendo la propuesta de «Ubicación de los taxistas». Funciona en el plan gratis de Firebase, sin servidor propio. Cómo probarlo con dos teléfonos: `MAPAS.md`, «Probar un viaje real».
+
+- **Pasajero:**
+  - Ve los taxis conectados cerca y cuánto tarda el más cercano.
+  - Pide con la recogida y, si quiere, el destino y una referencia ("casa verde junto a la tienda").
+  - Ve al taxi llegar en vivo, con nombre, placa, color, unidad, cooperativa y un botón para llamarlo.
+  - Si en 3 minutos nadie acepta, la app se lo dice y conserva los puntos para pedir de nuevo.
+  - Si el taxi deja de mandar su ubicación por más de 90 s, ve un aviso de que puede no estar donde aparece.
+  - Si cierra la app, al volver sigue en su viaje.
+- **Taxista:**
+  - «Conectarme» y «Desconectarme».
+  - Recibe los pedidos cercanos con el radio que crece como la radio (1 km, 3 km, todos) y vibra con cada pedido nuevo.
+  - Aceptar o ignorar.
+  - Después: «Llegué», «Empezar viaje», «Terminar viaje» o cancelar antes de recoger.
+  - Puede llamar al pasajero si dejó su número.
+- **Ubicación:**
+  - Como la tabla de abajo, pero más espaciada para no gastar la cuota.
+  - Mientras espera: aproximada (~110 m), cada 2 minutos o al cambiar de cuadra (como mucho una vez por minuto). Los taxis sin actualizar en 5 minutos se ocultan.
+  - Con un pasajero: exacta y solo para él.
+  - En Android usa una notificación fija mientras está conectado.
+  - El pasajero solo escucha los taxis del mapa mientras lo tiene abierto y antes de que le asignen uno.
+- **Cuota del plan gratis (Spark):** 20.000 escrituras y 50.000 lecturas al día.
+  - Con 30 taxis conectados 8 horas, el mapa usa unas 11.000 escrituras.
+  - Cada pasajero que mira el mapa unos minutos gasta del orden de 100 lecturas.
+  - Para las pruebas alcanza. Para el piloto con ~91 taxistas hay que pasar a Blaze con alerta de presupuesto, como dice «Costos». Si se acaba la cuota, Firestore deja de responder hasta el día siguiente, también para los viajes.
+- **Reglas de Firestore:**
+  - Un solo viaje abierto por persona.
+  - Un pedido lo toma un solo taxi.
+  - Solo un taxista aprobado ve pedidos y aparece en el mapa.
+  - La tarjeta del taxista que ve el pasajero tiene que coincidir con su registro aprobado.
+  - Cada cambio de estado solo lo hace quien corresponde.
+  - Un taxista aprobado no puede cambiar sus datos sin volver a «pendiente».
+  - Nadie acepta pedidos de hace más de 10 minutos ni sus propios pedidos.
+  - En el mapa solo entran posiciones redondeadas dentro de Zamora.
+  - Nadie puede borrar su perfil para saltarse el límite de un viaje.
+  - 61 casos probados en el emulador.
+- **Demo:** después del registro de prueba, «Probar la pantalla del taxista» muestra pedidos simulados.
+- **Falta, a propósito, hasta decidirlo:**
+  - Bloquear a quien no pagó la suscripción (dilemas 4 y 5).
+  - Google en vez de SMS (dilema 1).
+  - Reportar pedidos falsos y App Check (dilema 8).
+  - El servidor de rutas propio (dilema 7).
 
 ## Costos
 
@@ -187,10 +232,16 @@ Mientras están disponibles se verían como un ícono aproximado, sin nombre ni 
 El pasajero entra sin verificar nada, así que alguien podría hacer pedidos de broma.
 
 **Opciones:**
-- Un solo pedido activo por pasajero.
+- Un solo pedido activo por pasajero. **Ya está en las reglas.**
+- Un límite de tiempo entre pedidos de la misma cuenta (por ejemplo, uno por minuto).
 - Que el taxista pueda reportar un pedido falso.
 - Pedir verificación solo a quien acumule reportes.
-- App Check, para que solo nuestra app pueda escribir en la base de datos.
+- App Check, para que solo nuestra app pueda escribir en la base de datos. Es lo que más frena a alguien que crea muchas cuentas anónimas.
+
+**Hallazgo de la revisión de seguridad (5 de diciembre de 2026):**
+- Mientras un pedido busca taxi, todos los taxistas aprobados ven el punto exacto, el nombre y el celular que escribió el pasajero, como hoy en la radio de la cooperativa.
+- El celular no está verificado: alguien podría poner el de otra persona.
+- **Propuesta:** que el celular solo lo vea el taxista que aceptó, y quizá mostrar el punto aproximado hasta aceptar.
 
 ## Fuentes
 

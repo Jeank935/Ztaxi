@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 
 import '../auth/ecuador_phone.dart';
 import '../auth/phone_auth_service.dart';
+import '../ui/ztaxi_theme.dart';
+import '../ui/ztaxi_widgets.dart';
 
 /// Textos que cambian entre la demo y el acceso de taxistas.
 class PhoneLoginCopy {
@@ -176,16 +178,8 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
-                      'Ztaxi',
-                      style: TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text('Muévete por Zamora.'),
-                    const SizedBox(height: 48),
+                    const BrandHeader(),
+                    const SizedBox(height: 40),
                     Text(
                       _awaitingCode ? 'Un paso más y listo.' : copy.phoneTitle,
                       style: Theme.of(context).textTheme.headlineMedium
@@ -231,7 +225,7 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
                       Text(
                         footer,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: Color(0xff52615a)),
+                        style: const TextStyle(color: ZColors.muted),
                       ),
                     ],
                   ],

@@ -3,10 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../auth/demo_phone_auth_service.dart';
+import '../driver/demo_driver.dart';
+import '../driver/driver_home_screen.dart';
 import '../driver/driver_onboarding_screen.dart';
 import '../driver/driver_repository.dart';
 import '../driver/verification_pending_screen.dart';
 import '../home.dart';
+import '../maps/route_service.dart';
 import 'phone_login_screen.dart';
 
 /// Vista previa aislada. Nunca abre sesión en Firebase ni envía un SMS.
@@ -51,12 +54,30 @@ void _openDemoRegistration(BuildContext context) {
                   navigator.pushReplacement(
                     MaterialPageRoute<void>(
                       builder:
-                          (_) =>
-                              const VerificationPendingScreen(demoMode: true),
+                          (pendingContext) => VerificationPendingScreen(
+                            demoMode: true,
+                            onTryDriverScreen:
+                                () => _openDemoDriver(pendingContext),
+                          ),
                     ),
                   ),
                 );
               },
+            ),
+      ),
+    ),
+  );
+}
+
+/// Pantalla del taxista de la demo: pedidos simulados, sin servidor.
+void _openDemoDriver(BuildContext context) {
+  unawaited(
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder:
+            (_) => DriverHomeScreen(
+              shift: demoDriverShift(routes: OsrmRouteService()),
+              demoMode: true,
             ),
       ),
     ),

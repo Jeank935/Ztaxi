@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../ui/ztaxi_theme.dart';
 
 /// Shown after a driver submits the registration, until an administrator
 /// approves it.
@@ -9,9 +10,13 @@ class VerificationPendingScreen extends StatelessWidget {
     super.key,
     this.demoMode = false,
     this.onSignOut,
+    this.onTryDriverScreen,
   });
 
   final bool demoMode;
+
+  /// Demo only: opens the driver's screen with simulated requests.
+  final VoidCallback? onTryDriverScreen;
 
   /// Lets a driver who entered with SMS leave the driver account.
   final Future<void> Function()? onSignOut;
@@ -28,18 +33,24 @@ class VerificationPendingScreen extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  Icons.hourglass_top_rounded,
-                  size: 48,
-                  color: Theme.of(context).colorScheme.primary,
+                Container(
+                  width: 88,
+                  height: 88,
+                  decoration: BoxDecoration(
+                    color: ZColors.taxi.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.hourglass_top_rounded,
+                    size: 44,
+                    color: ZColors.taxi,
+                  ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 20),
                 Text(
                   'Verificación pendiente',
                   textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: Theme.of(context).textTheme.headlineSmall,
                 ),
                 const SizedBox(height: 12),
                 const Text(
@@ -55,8 +66,15 @@ class VerificationPendingScreen extends StatelessWidget {
                           'revisará.'
                       : 'Cuando te aprobemos, esta pantalla cambiará sola.',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Color(0xff52615a)),
+                  style: const TextStyle(color: ZColors.muted),
                 ),
+                if (onTryDriverScreen case final tryIt?) ...[
+                  const SizedBox(height: 24),
+                  FilledButton(
+                    onPressed: tryIt,
+                    child: const Text('Probar la pantalla del taxista'),
+                  ),
+                ],
                 if (onSignOut case final signOut?) ...[
                   const SizedBox(height: 32),
                   OutlinedButton(

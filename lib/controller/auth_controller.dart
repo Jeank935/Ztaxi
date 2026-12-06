@@ -8,12 +8,18 @@ import 'package:get/get.dart';
 
 import '../auth/entry_route.dart';
 import '../auth/firebase_phone_auth_service.dart';
+import '../driver/driver_home_screen.dart';
 import '../driver/driver_onboarding_screen.dart';
+import '../driver/driver_shift.dart';
 import '../driver/firestore_driver_repository.dart';
 import '../driver/verification_pending_screen.dart';
 import '../home.dart';
+import '../maps/location_service.dart';
+import '../maps/position_tracker.dart';
+import '../maps/route_service.dart';
 import '../models/user_model/user_model.dart';
-import '../views/driver_welcome_screen.dart';
+import '../trips/firestore_trips.dart';
+import '../trips/trip.dart';
 import '../views/live_entry.dart';
 import '../views/passenger_profile_screen.dart';
 import '../views/phone_login_screen.dart';
@@ -30,6 +36,13 @@ class AuthController extends GetxController {
   static const _saveTimeout = Duration(seconds: 15);
 
   final myUser = UserModel().obs;
+
+  /// The profile as stored, for the driver card passengers see.
+  Map<String, dynamic>? _profile;
+
+  /// One route service for the whole app, so its rate limit and cache are
+  /// shared between screens.
+  final _routes = OsrmRouteService();
 
   Future<void>? _opening;
   EntryRoute? _route;
@@ -50,6 +63,7 @@ class AuthController extends GetxController {
     final user = auth.currentUser ?? (await auth.signInAnonymously()).user;
     if (user == null) throw FirebaseAuthException(code: 'user-not-found');
     final profile = (await _users.doc(user.uid).get()).data();
+    _profile = profile;
     if (profile != null) myUser.value = UserModel.fromJson(profile);
     final route = entryRouteFor(
       isAnonymous: user.isAnonymous,
@@ -78,13 +92,33 @@ class AuthController extends GetxController {
       case EntryRoute.driverPending:
         Get.offAll(() => VerificationPendingScreen(onSignOut: signOut));
       case EntryRoute.driverHome:
-        Get.offAll(
-          () => DriverWelcomeScreen(
-            phoneE164: user.phoneNumber,
-            onSignOut: signOut,
-          ),
-        );
+        Get.offAll(() => _driverHome(user));
     }
+  }
+
+  Widget _driverHome(User user) {
+    final card = TripDriver.fromProfile(_profile, phone: user.phoneNumber);
+    if (card == null) {
+      // An approved driver always has a full registration; if an
+      // administrator edited it by hand, ask for it again.
+      return DriverOnboardingScreen(
+        repository: FirestoreDriverRepository(),
+        onSubmitted: openSession,
+        onSignOut: signOut,
+      );
+    }
+    final trips = FirestoreTrips();
+    return DriverHomeScreen(
+      shift: DriverShift(
+        trips: trips,
+        availability: FirestoreTaxiAvailability(),
+        tracker: const DevicePositionTracker(),
+        routes: _routes,
+        card: card,
+      ),
+      onSignOut: signOut,
+      onOpenSettings: const DeviceLocationService().openSettings,
+    );
   }
 
   /// Guarda el nombre del pasajero y su celular de contacto, sin verificar
@@ -115,6 +149,7 @@ class AuthController extends GetxController {
     await _profileSubscription?.cancel();
     _profileSubscription = null;
     _route = null;
+    _profile = null;
     myUser.value = UserModel();
     await FirebaseAuth.instance.signOut();
     Get.offAll(() => const LiveEntry());
@@ -123,6 +158,15 @@ class AuthController extends GetxController {
   Widget _passengerHome() => HomeScreen(
     onOpenProfile: () => Get.to(() => _passengerProfile(isOnboarding: false)),
     onDriverAccess: openDriverLogin,
+    routeService: _routes,
+    trips: FirestoreTrips(
+      passenger:
+          () => PassengerIdentity(
+            name: myUser.value.name ?? '',
+            phone: myUser.value.contactPhone,
+          ),
+    ),
+    nearbyTaxis: FirestoreNearbyTaxis(),
   );
 
   Widget _passengerProfile({required bool isOnboarding}) {
@@ -145,6 +189,7 @@ class AuthController extends GetxController {
     _profileSubscription = _users.doc(user.uid).snapshots().listen(
       (snapshot) {
         final data = snapshot.data();
+        _profile = data;
         if (data != null) myUser.value = UserModel.fromJson(data);
         final metadata = snapshot.metadata;
         if (!metadata.hasPendingWrites && !metadata.isFromCache) {

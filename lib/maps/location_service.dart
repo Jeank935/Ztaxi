@@ -14,6 +14,33 @@ class LocationUnavailable implements Exception {
   final bool canOpenSettings;
 }
 
+/// Checks that location is on and allowed, asking for the permission when
+/// needed. Throws [LocationUnavailable] with a user-facing message.
+Future<void> ensureLocationPermission() async {
+  if (!await Geolocator.isLocationServiceEnabled()) {
+    throw const LocationUnavailable('Activa la ubicación de tu teléfono.');
+  }
+  var permission = await Geolocator.checkPermission();
+  if (permission == LocationPermission.denied) {
+    permission = await Geolocator.requestPermission();
+  }
+  switch (permission) {
+    case LocationPermission.denied:
+      throw const LocationUnavailable(
+        'Ztaxi necesita permiso de ubicación para usar tu posición.',
+      );
+    case LocationPermission.deniedForever:
+      throw const LocationUnavailable(
+        'El permiso de ubicación está bloqueado. Actívalo en Ajustes.',
+        canOpenSettings: true,
+      );
+    case LocationPermission.whileInUse ||
+        LocationPermission.always ||
+        LocationPermission.unableToDetermine:
+      break;
+  }
+}
+
 abstract interface class LocationService {
   /// Throws [LocationUnavailable] with a user-facing message.
   Future<GeoCoordinate> currentPosition();
@@ -26,28 +53,7 @@ class DeviceLocationService implements LocationService {
 
   @override
   Future<GeoCoordinate> currentPosition() async {
-    if (!await Geolocator.isLocationServiceEnabled()) {
-      throw const LocationUnavailable('Activa la ubicación de tu teléfono.');
-    }
-    var permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-    }
-    switch (permission) {
-      case LocationPermission.denied:
-        throw const LocationUnavailable(
-          'Ztaxi necesita permiso de ubicación para usar tu posición.',
-        );
-      case LocationPermission.deniedForever:
-        throw const LocationUnavailable(
-          'El permiso de ubicación está bloqueado. Actívalo en Ajustes.',
-          canOpenSettings: true,
-        );
-      case LocationPermission.whileInUse ||
-          LocationPermission.always ||
-          LocationPermission.unableToDetermine:
-        break;
-    }
+    await ensureLocationPermission();
     try {
       final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(

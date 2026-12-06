@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import 'firebase_options.dart';
+import 'ui/ztaxi_theme.dart';
 import 'views/live_entry.dart';
 import 'views/map_demo_login.dart';
 
@@ -13,6 +14,16 @@ const demoMode = bool.fromEnvironment('ZTAXI_DEMO', defaultValue: true);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Light status bar icons over the dark screens and map.
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.light,
+      statusBarBrightness: Brightness.dark,
+      systemNavigationBarColor: ZColors.night,
+      systemNavigationBarIconBrightness: Brightness.light,
+    ),
+  );
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks([
       'Elite Taxi · base de Ztaxi',
@@ -43,35 +54,7 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) => GetMaterialApp(
     title: 'Ztaxi',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      useMaterial3: true,
-      scaffoldBackgroundColor: const Color(0xfff8faf8),
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xff214e39),
-      ).copyWith(
-        primary: const Color(0xff214e39),
-        onPrimary: Colors.white,
-        surface: const Color(0xfff8faf8),
-        onSurface: const Color(0xff17251f),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(48, 52),
-          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      ),
-      inputDecorationTheme: const InputDecorationTheme(
-        filled: true,
-        fillColor: Color(0xffedf2ee),
-        border: OutlineInputBorder(
-          borderSide: BorderSide.none,
-          borderRadius: BorderRadius.all(Radius.circular(12)),
-        ),
-      ),
-    ),
+    theme: buildZtaxiTheme(),
     home:
         configurationError != null
             ? Scaffold(

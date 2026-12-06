@@ -1,28 +1,69 @@
 rules_version = '2';
 
 // Reglas de Firestore de Ztaxi.
-// Se despliegan con: firebase deploy --only firestore:rules
+// Se despliegan con: firebase deploy --only firestore
+// Se prueban con: cd tool/rules_test && npm test
 //
 // users/{uid}: cada persona lee y escribe solo su propio perfil.
-// - Pasajeros (cuenta anónima): solo `name` y `contact_phone`.
+// - Pasajeros (cuenta anónima): `name`, `contact_phone` y `active_trip`.
 // - Taxistas (celular verificado por SMS): además los datos del registro.
 //   La app solo puede poner `driver_status` en 'pendiente'. Aprobarlo
 //   ('aprobado') lo hace un administrador desde la consola de Firebase,
 //   que no pasa por estas reglas.
 // - Cualquier otro campo (por ejemplo, la suscripción mensual) solo lo
 //   escriben los administradores.
-// Cualquier otra colección queda cerrada hasta diseñar los viajes.
+// - `active_trip` es el viaje abierto de la persona: solo uno a la vez.
 //
-// Pendiente para la etapa 2: App Check, y volver a 'pendiente' si un
-// taxista aprobado cambia los datos de su vehículo.
+// trips/{id}: pedidos y viajes. El pasajero los crea; cualquier taxista
+// aprobado ve los que buscan taxi y el primero que acepta se lo lleva. Cada
+// cambio de estado está permitido solo a quien corresponde.
+//
+// available_taxis/{uid}: posición aproximada (unos 110 m) de los taxis que
+// esperan pasajeros. La ven todos; la escribe solo el taxista aprobado.
+//
+// Un taxista aprobado no puede cambiar sus datos sin volver a 'pendiente':
+// el pasajero ve esos datos como verificados.
+//
+// Pendiente: App Check y un límite de pedidos por cuenta (ver
+// PLAN-PASO-2.md, dilema 8).
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
     function isOwner(uid) {
-      return request.auth != null && request.auth.uid == uid;
+      return signedIn() && request.auth.uid == uid;
     }
 
     function isPhoneAccount() {
       return request.auth.token.firebase.sign_in_provider == 'phone';
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function tripPath(tripId) {
+      return /databases/$(database)/documents/trips/$(tripId);
+    }
+
+    function isApprovedDriver() {
+      return signedIn()
+        && exists(userPath(request.auth.uid))
+        && get(userPath(request.auth.uid)).data.get('driver_status', '')
+          == 'aprobado';
+    }
+
+    function openStatuses() {
+      return ['buscando', 'aceptado', 'llego', 'en_viaje'];
+    }
+
+    // Igual que isInZamoraPreview() en lib/maps/geo_coordinate.dart.
+    function inZamora(point) {
+      return point is latlng
+        && point.latitude() >= -4.14 && point.latitude() <= -4.00
+        && point.longitude() >= -79.02 && point.longitude() <= -78.88;
     }
 
     function optionalText(data, field, maxLength) {
@@ -31,8 +72,22 @@ service cloud.firestore {
         || (data[field] is string && data[field].size() <= maxLength);
     }
 
+    // Redondeada a 3 decimales (unos 110 m), como approximatePosition().
+    function roundedTo3(value) {
+      return math.abs(value * 1000 - math.round(value * 1000)) < 0.001;
+    }
+
+    function requiredText(data, field, maxLength) {
+      return field in data
+        && data[field] is string
+        && data[field].size() > 0
+        && data[field].size() <= maxLength;
+    }
+
+    // ---- users ----
+
     function passengerFields() {
-      return ['name', 'contact_phone'];
+      return ['name', 'contact_phone', 'active_trip'];
     }
 
     // Mantener los límites iguales a DriverFieldLimits en
@@ -41,7 +96,7 @@ service cloud.firestore {
       return ['name', 'contact_phone', 'image', 'vehicle_make',
         'vehicle_model', 'vehicle_year', 'vehicle_number', 'vehicle_color',
         'cooperative', 'unit_number', 'license_path', 'registration_path',
-        'driver_status'];
+        'driver_status', 'active_trip'];
     }
 
     function validTexts(data) {
@@ -65,11 +120,47 @@ service cloud.firestore {
         || (isPhoneAccount() && changed.hasOnly(driverFields()));
     }
 
+    // El viaje anterior ya se cerró (o se cierra en la misma operación).
+    function tripClosed(tripId) {
+      return tripId == null
+        || !existsAfter(tripPath(tripId))
+        || !(getAfter(tripPath(tripId)).data.status in openStatuses());
+    }
+
+    // El nuevo viaje existe y es de esta persona, como pasajero o taxista.
+    function tripIsMine(tripId, uid) {
+      return tripId is string
+        && tripId.size() <= 64
+        && existsAfter(tripPath(tripId))
+        && (getAfter(tripPath(tripId)).data.passenger_uid == uid
+          || getAfter(tripPath(tripId)).data.get('driver_uid', null) == uid);
+    }
+
+    function activeTripChange(uid) {
+      let before = resource.data.get('active_trip', null);
+      let after = request.resource.data.get('active_trip', null);
+      return before == after
+        || (tripClosed(before) && (after == null || tripIsMine(after, uid)));
+    }
+
+    // Un taxista aprobado solo cambia su viaje activo o su celular de
+    // contacto; cualquier otro cambio lo devuelve a 'pendiente'.
+    function keepsApproval() {
+      return resource.data.get('driver_status', '') != 'aprobado'
+        || request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['active_trip', 'contact_phone'])
+        || request.resource.data.get('driver_status', null) == 'pendiente';
+    }
+
     match /users/{uid} {
-      allow read, delete: if isOwner(uid);
+      allow read: if isOwner(uid);
+
+      // Borrar el perfil reiniciaría `active_trip` y la aprobación.
+      allow delete: if false;
 
       allow create: if isOwner(uid)
         && onlyAppFields(request.resource.data.keys())
+        && !('active_trip' in request.resource.data)
         && validTexts(request.resource.data)
         && request.resource.data.get('driver_status', 'pendiente')
           == 'pendiente';
@@ -78,10 +169,152 @@ service cloud.firestore {
         && onlyAppFields(
           request.resource.data.diff(resource.data).affectedKeys())
         && validTexts(request.resource.data)
+        && activeTripChange(uid)
+        && keepsApproval()
         && (!('driver_status'
             in request.resource.data.diff(resource.data).affectedKeys())
           || request.resource.data.get('driver_status', null)
             == 'pendiente');
+    }
+
+    // ---- trips ----
+
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function moves(from, to) {
+      return resource.data.status in from && request.resource.data.status == to;
+    }
+
+    function statusOnly() {
+      return changedKeys().hasOnly(['status', 'status_at'])
+        && request.resource.data.status_at == request.time;
+    }
+
+    function validRequest(tripId) {
+      let trip = request.resource.data;
+      return trip.keys().hasOnly(['passenger_uid', 'passenger_name',
+          'passenger_phone', 'pickup', 'destination', 'reference', 'status',
+          'created_at', 'status_at'])
+        && trip.keys().hasAll(['passenger_uid', 'passenger_name', 'pickup',
+          'status', 'created_at', 'status_at'])
+        && trip.passenger_uid == request.auth.uid
+        && requiredText(trip, 'passenger_name', 40)
+        && optionalText(trip, 'passenger_phone', 16)
+        && optionalText(trip, 'reference', 120)
+        && inZamora(trip.pickup)
+        && (trip.get('destination', null) == null || inZamora(trip.destination))
+        && trip.status == 'buscando'
+        && trip.created_at == request.time
+        && trip.status_at == request.time
+        && getAfter(userPath(request.auth.uid)).data.get('active_trip', null)
+          == tripId;
+    }
+
+    function passengerChange() {
+      return resource.data.passenger_uid == request.auth.uid
+        && statusOnly()
+        && (moves(['buscando'], 'sin_taxi')
+          || moves(['buscando', 'aceptado', 'llego'], 'cancelado')
+          || moves(['en_viaje'], 'terminado'));
+    }
+
+    // La tarjeta que ve el pasajero tiene que coincidir con el registro
+    // aprobado del taxista.
+    function validCard(card, me) {
+      return card is map
+        && card.keys().hasOnly(['name', 'plate', 'color', 'vehicle', 'unit',
+          'cooperative', 'phone'])
+        && card.name == me.name
+        && card.plate == me.vehicle_number
+        && card.color == me.vehicle_color
+        && card.vehicle == me.vehicle_make + ' ' + me.vehicle_model
+        && card.unit == me.unit_number
+        && card.cooperative == me.cooperative
+        && card.get('phone', null)
+          == request.auth.token.get('phone_number', null);
+    }
+
+    // La app deja de buscar a los 3 minutos; 10 dejan margen.
+    function recentRequest() {
+      return resource.data.created_at > request.time - duration.value(10, 'm');
+    }
+
+    function acceptance(tripId) {
+      let me = get(userPath(request.auth.uid)).data;
+      return changedKeys().hasOnly(['status', 'status_at', 'driver_uid',
+          'driver'])
+        && moves(['buscando'], 'aceptado')
+        && resource.data.passenger_uid != request.auth.uid
+        && recentRequest()
+        && request.resource.data.status_at == request.time
+        && request.resource.data.driver_uid == request.auth.uid
+        && me.get('driver_status', '') == 'aprobado'
+        && validCard(request.resource.data.driver, me)
+        && getAfter(userPath(request.auth.uid)).data.get('active_trip', null)
+          == tripId;
+    }
+
+    function isTripDriver() {
+      return resource.data.get('driver_uid', null) == request.auth.uid;
+    }
+
+    function driverChange() {
+      return isTripDriver()
+        && statusOnly()
+        && (moves(['aceptado'], 'llego')
+          || moves(['llego'], 'en_viaje')
+          || moves(['en_viaje'], 'terminado')
+          || moves(['aceptado', 'llego'], 'cancelado_taxista'));
+    }
+
+    function positionChange() {
+      return isTripDriver()
+        && resource.data.status in ['aceptado', 'llego', 'en_viaje']
+        && changedKeys().hasOnly(['driver_position', 'driver_heading',
+          'driver_position_at'])
+        && inZamora(request.resource.data.driver_position)
+        && request.resource.data.driver_heading is int
+        && request.resource.data.driver_heading >= 0
+        && request.resource.data.driver_heading < 360
+        && request.resource.data.driver_position_at == request.time;
+    }
+
+    match /trips/{tripId} {
+      allow read: if signedIn()
+        && (resource.data.passenger_uid == request.auth.uid
+          || resource.data.get('driver_uid', null) == request.auth.uid
+          || (resource.data.status == 'buscando' && isApprovedDriver()));
+
+      allow create: if signedIn() && validRequest(tripId);
+
+      allow update: if signedIn()
+        && (passengerChange()
+          || acceptance(tripId)
+          || driverChange()
+          || positionChange());
+    }
+
+    // ---- available_taxis ----
+
+    match /available_taxis/{uid} {
+      allow read: if signedIn();
+
+      allow create, update: if isOwner(uid)
+        && isApprovedDriver()
+        && request.resource.data.keys().hasOnly(['position', 'heading',
+          'updated_at'])
+        && inZamora(request.resource.data.position)
+        && roundedTo3(request.resource.data.position.latitude())
+        && roundedTo3(request.resource.data.position.longitude())
+        && request.resource.data.heading is int
+        && request.resource.data.heading >= 0
+        && request.resource.data.heading < 360
+        && request.resource.data.heading % 45 == 0
+        && request.resource.data.updated_at == request.time;
+
+      allow delete: if isOwner(uid);
     }
   }
 }

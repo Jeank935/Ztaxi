@@ -23,7 +23,10 @@ const _taxiOutline = Color(0xb36b4d00);
 const _glassDark = Color(0xff16222b);
 const _glassLight = Color(0xff3a4c59);
 const _ink = Color(0xff17251f);
-const _pickupGreen = Color(0xff1f9d61);
+// Same colours as the app (ZColors): green pickup, coral destination.
+const _pickupGreen = Color(0xff34c77b);
+const _destinationCoral = Color(0xffff8a5b);
+const _pinRing = Color(0xfff2f4f3);
 const _shadow = Color(0x73000000);
 
 Future<Map<String, Uint8List>> renderMapIcons({
@@ -187,9 +190,8 @@ void _paintTaxi(Canvas canvas) {
 void _paintPickup(Canvas canvas) {
   const center = Offset(15, 14);
   canvas.drawCircle(center + const Offset(0, 1.5), 11, _blurredShadow(2.5));
-  canvas.drawCircle(center, 11, Paint()..color = const Color(0xffffffff));
-  canvas.drawCircle(center, 8, Paint()..color = _pickupGreen);
-  canvas.drawCircle(center, 3.2, Paint()..color = const Color(0xffffffff));
+  canvas.drawCircle(center, 11, Paint()..color = _pinRing);
+  canvas.drawCircle(center, 7.5, Paint()..color = _pickupGreen);
 }
 
 void _paintDestination(Canvas canvas) {
@@ -199,16 +201,12 @@ void _paintDestination(Canvas canvas) {
     const Radius.circular(5),
   );
   canvas.drawRRect(outer.shift(const Offset(0, 1.5)), _blurredShadow(2.5));
-  canvas.drawRRect(outer, Paint()..color = const Color(0xffffffff));
+  canvas.drawRRect(outer, Paint()..color = _pinRing);
   canvas.drawRRect(
     RRect.fromRectAndRadius(
-      Rect.fromCenter(center: center, width: 15, height: 15),
+      Rect.fromCenter(center: center, width: 14, height: 14),
       const Radius.circular(3),
     ),
-    Paint()..color = _ink,
-  );
-  canvas.drawRect(
-    Rect.fromCenter(center: center, width: 5, height: 5),
-    Paint()..color = const Color(0xffffffff),
+    Paint()..color = _destinationCoral,
   );
 }

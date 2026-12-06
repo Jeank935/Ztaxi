@@ -2,7 +2,7 @@
 
 Aplicación móvil de pasajeros y conductores para Zamora, Ecuador. Se mantiene Flutter como plataforma, con Android como primera prueba y compatibilidad iOS por validar.
 
-Estado (5 de diciembre de 2026): la demo tiene mapa, selección de puntos, rutas y un viaje simulado, con acceso simulado antes del mapa por decisión del usuario. El modo con servidor tiene acceso real (pasajeros anónimos, taxistas por SMS) y el registro de taxistas con aprobación de un administrador. Los viajes reales, el despacho y el cobro de la suscripción llegan por etapas.
+Estado (5 de diciembre de 2026): la demo tiene mapa, selección de puntos, rutas, un viaje simulado y la pantalla del taxista con pedidos simulados, con acceso simulado antes del mapa por decisión del usuario. El modo con servidor tiene acceso real (pasajeros anónimos, taxistas por SMS), el registro de taxistas con aprobación de un administrador y **viajes reales**: el pasajero pide, los taxistas conectados cerca reciben el pedido, el primero que acepta se lo lleva y el pasajero lo ve llegar. Falta probarlo con taxistas en la calle, pulir detalles y decidir lo pendiente de `PLAN-PASO-2.md` (por ejemplo, cómo se cobra la suscripción y qué pasa si un taxista no paga).
 
 Preferencias confirmadas: interfaz sencilla en español, mapa oscuro gris azulado, pocas etiquetas y puntos de referencia útiles; selección de ubicaciones en el mapa, licencias que permitan uso comercial conservando los avisos.
 

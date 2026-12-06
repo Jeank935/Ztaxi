@@ -16,14 +16,17 @@ class Assets {
 
   static const String aber = 'assets/Aber.svg';
   static const String logo = 'assets/Logo.svg';
-  static const AssetGenImage maskGroup2 =
-      AssetGenImage('assets/Mask Group 2.png');
-  static const AssetGenImage rectangle9 =
-      AssetGenImage('assets/Rectangle 9.png');
+  static const AssetGenImage maskGroup2 = AssetGenImage(
+    'assets/Mask Group 2.png',
+  );
+  static const AssetGenImage rectangle9 = AssetGenImage(
+    'assets/Rectangle 9.png',
+  );
   static const AssetGenImage customer = AssetGenImage('assets/customer.png');
   static const AssetGenImage dest = AssetGenImage('assets/dest.gif');
-  static const AssetGenImage destMarker =
-      AssetGenImage('assets/dest_marker.png');
+  static const AssetGenImage destMarker = AssetGenImage(
+    'assets/dest_marker.png',
+  );
   static const AssetGenImage driver = AssetGenImage('assets/driver.png');
   static const String mapStyle = 'assets/map_style.txt';
   static const AssetGenImage mask = AssetGenImage('assets/mask.png');
@@ -33,20 +36,20 @@ class Assets {
 
   /// List of all assets
   static List<dynamic> get values => [
-        aber,
-        logo,
-        maskGroup2,
-        rectangle9,
-        customer,
-        dest,
-        destMarker,
-        driver,
-        mapStyle,
-        mask,
-        person,
-        source,
-        visa
-      ];
+    aber,
+    logo,
+    maskGroup2,
+    rectangle9,
+    customer,
+    dest,
+    destMarker,
+    driver,
+    mapStyle,
+    mask,
+    person,
+    source,
+    visa,
+  ];
 }
 
 class AssetGenImage {
@@ -116,15 +119,8 @@ class AssetGenImage {
     );
   }
 
-  ImageProvider provider({
-    AssetBundle? bundle,
-    String? package,
-  }) {
-    return AssetImage(
-      _assetName,
-      bundle: bundle,
-      package: package,
-    );
+  ImageProvider provider({AssetBundle? bundle, String? package}) {
+    return AssetImage(_assetName, bundle: bundle, package: package);
   }
 
   String get path => _assetName;

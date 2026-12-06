@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Ztaxi is a passenger/driver taxi app for Zamora, Ecuador, built on a fork of the MIT-licensed Elite Taxi Flutter app (see `IMPORTACION-ZTAXI.md`). The name "Ztaxi" is provisional. Android is the first target; iOS is not validated yet. It is not production-ready: there are no real trips, dispatch or payments yet.
+Ztaxi is a passenger/driver taxi app for Zamora, Ecuador, built on a fork of the MIT-licensed Elite Taxi Flutter app (see `IMPORTACION-ZTAXI.md`). The name "Ztaxi" is provisional. Android is the first target; iOS is not validated yet. It is not production-ready: real trips work in server mode but have not been tried with drivers on the street, and there is no subscription billing yet.
 
-`PRODUCT.md` (decisions, including the business model), `MAPAS.md` (how to test, server mode, map stack, licenses) and `DESIGN.md` are the current source of truth. `PLAN-PASO-2.md` holds proposals for real trips that are still under discussion; it is not a decision record. `README.md`, `ARCHITECTURE.md`, `SETUP.md` and `CONTRIBUTING.md` describe the original Elite Taxi project. Treat them as historical.
+`PRODUCT.md` (decisions, including the business model), `MAPAS.md` (how to test, server mode, map stack, licenses) and `DESIGN.md` are the current source of truth. `PLAN-PASO-2.md` records what step 2 (real trips) implemented and the dilemmas still under discussion; its proposals are not decisions. `README.md`, `ARCHITECTURE.md`, `SETUP.md` and `CONTRIBUTING.md` describe the original Elite Taxi project. Treat them as historical.
 
 The Dart package is `ztaxi` (`package:ztaxi/...`). The Android `applicationId`/`namespace` (`com.example.elite_taxi_app`) and the iOS bundle ID (`com.example.eliteTaxiApp`) are provisional and registered that way in the Firebase test project. They change when the app has a final name, before publishing.
 
@@ -25,7 +25,8 @@ flutter analyze lib test
 # Release APK for the team's phones. Android builds need JDK 21.
 flutter build apk --release --dart-define=ZTAXI_DEMO=false
 
-firebase deploy --only firestore:rules                  # after editing firestore.rules
+firebase deploy --only firestore                        # rules + indexes, after editing them
+cd tool/rules_test; npm test                            # rules against the emulator (needs JDK 21 on PATH)
 node tool/build_map_style.js assets/zamora-night.json   # regenerate the map style
 dart run build_runner build --delete-conflicting-outputs   # lib/gen/assets.gen.dart
 ```
@@ -55,11 +56,26 @@ Toolchain: Flutter 3.50 / Dart 3, Android AGP 9.3.1, Gradle 9.5.0, Kotlin 2.4.20
 
 ### Persistence and rules
 
-Profiles live in `users/{uid}`. `firestore.rules` limits each account to its own document: passengers write only `name` and `contact_phone`; phone accounts also write the registration fields. Any other field (for example a future subscription date) is admin-only. **Keep the text limits in the rules and in `DriverFieldLimits` in sync.** Every other collection is closed until trips are designed. Saved places use Firestore `GeoPoint` (`UserModel._coordinate` converts them).
+Profiles live in `users/{uid}`. `firestore.rules` limits each account to its own document: passengers write only `name`, `contact_phone` and `active_trip`; phone accounts also write the registration fields. Any other field (for example a future subscription date) is admin-only. **Keep the text limits in the rules and in `DriverFieldLimits` in sync**, and the Zamora bounds in `inZamora()` in sync with `isInZamoraPreview()`. `trips/{id}` and `available_taxis/{uid}` are described below; every other collection is closed. Saved places use Firestore `GeoPoint` (`UserModel._coordinate` converts them). Run the emulator tests in `tool/rules_test` after any rules change.
+
+### Trips (`lib/trips/`, `lib/driver/`)
+
+Real trips work on the Spark plan, with no Cloud Functions, so all authorization is in `firestore.rules`.
+
+- **Requests:** the passenger creates `trips/{id}` (`status: 'buscando'`) and sets `users/{uid}.active_trip` in one transaction. Rules allow one open trip per person.
+- **Dispatch:** approved drivers listen to open requests. Each phone filters them by distance with a radius that grows with the request's age (`requestsFor`), so a waiting driver's position never reaches the server.
+- **Accept:** the first driver to accept wins, in a transaction. Rules check that the driver card copied into the trip matches their approved registration.
+- **Statuses:** stored in Spanish (`TripStatus.wire`). Each transition is limited to the passenger or the assigned driver.
+- **Positions:** waiting drivers publish a position rounded to about 110 m to `available_taxis/{uid}` (`DriverShift`). The exact position is shared only on an accepted trip.
+- **Writes:** transactions are used for request and accept so they fail offline instead of being queued. Status changes may be queued.
+- **Abstractions:**
+  - `PassengerTrips`, `DriverTrips` and `TaxiAvailability` have a Firestore implementation and an in-memory one (`InMemoryTripStore`, used by the demo and tests, mirroring the rules).
+  - `HomeScreen` takes a `TripController`: `DemoTripController` (simulated) or `LiveTripController` (real).
+  - The driver side is `DriverShift` plus `DriverHomeScreen`. The demo builds one with simulated requests (`demo_driver.dart`).
 
 ### Map layer (`lib/maps/`, `lib/trips/`)
 
-See `MAPAS.md`. `ZamoraMap` is the only place MapLibre types may appear. `GeoCoordinate`, `TripSelection` and the route/address/location services have no SDK dependencies. The Zamora bounds appear in `isInZamoraPreview()` and in `cameraTargetBounds` in `zamora_map.dart`: keep them in sync. `HomeScreen` is the trip picker, or a single-point picker when `pointPickerTitle` is set.
+See `MAPAS.md`. `ZamoraMap` is the only place MapLibre types may appear; it draws the trip's taxi plus other taxis as `TaxiMarker`s. `GeoCoordinate`, `TripSelection` and the route/address/location services have no SDK dependencies. The Zamora bounds appear in `isInZamoraPreview()` and in `cameraTargetBounds` in `zamora_map.dart`: keep them in sync. `HomeScreen` is the trip picker, or a single-point picker when `pointPickerTitle` is set.
 
 ## Constraints and known hazards
 
@@ -73,5 +89,6 @@ See `MAPAS.md`. `ZamoraMap` is the only place MapLibre types may appear. `GeoCoo
 
 - All user-facing text is in **Spanish** and kept simple. Errors are shown in text near the action, not hidden behind dialogs.
 - The map is dark blue-grey with readable streets and useful references.
-- Color tokens: surface `#f8faf8`, text `#17251f`, primary action `#214e39`, muted text `#52615a`.
+- Dark theme that continues the map. Colors live in `ZColors` (`lib/ui/ztaxi_theme.dart`); never hard-code new ones in screens. Taxi yellow `#ffc72c` is only for the main action, green `#34c77b` for pickup/online, coral `#ff8a5b` for destination.
+- Shared pieces are in `lib/ui/`: `MapWithSheet`, `MapSheet`, `MapButton`, `MapPill`, `CenterPin` (points are chosen by moving the map under a fixed pin), `SheetHeading`, `NoticeCard`, `RadarPulse` and `BrandHeader`. See `DESIGN.md`.
 - Use the platform font. Controls are at least 48 px. Screens must fit 320 × 640 and scroll on small phones. Map credits stay visible.

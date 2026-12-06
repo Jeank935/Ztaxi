@@ -12,6 +12,32 @@ import 'map_icons.dart';
 /// Colour of the drawn route: the trip itself or the taxi coming to you.
 enum RouteStyle { trip, approach }
 
+/// A taxi drawn on the map, such as one waiting for passengers.
+@immutable
+class TaxiMarker {
+  const TaxiMarker({
+    required this.id,
+    required this.position,
+    this.heading = 0,
+  });
+
+  final String id;
+  final GeoCoordinate position;
+
+  /// Compass heading, 0 = north.
+  final double heading;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TaxiMarker &&
+      other.id == id &&
+      other.position == position &&
+      other.heading == heading;
+
+  @override
+  int get hashCode => Object.hash(id, position, heading);
+}
+
 /// The renderer adapter. MapLibre types stay inside this widget.
 class ZamoraMap extends StatefulWidget {
   const ZamoraMap({
@@ -22,10 +48,14 @@ class ZamoraMap extends StatefulWidget {
     this.routeStyle = RouteStyle.trip,
     this.vehicle,
     this.vehicleHeading = 0,
+    this.taxis = const [],
     this.pulseAt,
     this.followVehicle = false,
     this.interactive = true,
     required this.onSelect,
+    this.onMoveStarted,
+    this.onCenterChosen,
+    this.bottomInset = 0,
   });
 
   final GeoCoordinate? pickup;
@@ -35,9 +65,12 @@ class ZamoraMap extends StatefulWidget {
   final List<GeoCoordinate>? route;
   final RouteStyle routeStyle;
 
-  /// Simulated taxi position and compass heading (0 = north).
+  /// The trip's taxi and its compass heading (0 = north).
   final GeoCoordinate? vehicle;
   final double vehicleHeading;
+
+  /// Other taxis to show, drawn a little smaller than [vehicle].
+  final List<TaxiMarker> taxis;
 
   /// Shows a pulsing ring here (e.g. while looking for a driver).
   final GeoCoordinate? pulseAt;
@@ -48,6 +81,16 @@ class ZamoraMap extends StatefulWidget {
   /// When false, taps do not change the points (e.g. during a trip).
   final bool interactive;
   final ValueChanged<GeoCoordinate> onSelect;
+
+  /// The person started dragging the map.
+  final VoidCallback? onMoveStarted;
+
+  /// The map stopped after the person dragged it: the new centre. Moves
+  /// made by the app (recentre, framing a route) are not reported.
+  final ValueChanged<GeoCoordinate>? onCenterChosen;
+
+  /// Height of the map hidden under the sheet, kept clear for the credits.
+  final double bottomInset;
 
   @override
   State<ZamoraMap> createState() => ZamoraMapState();
@@ -65,8 +108,9 @@ const _pulseTick = Duration(milliseconds: 50);
 
 const _routeCasingColor = '#0b1a13';
 const _tripRouteColor = '#5ee0a0';
-const _approachRouteColor = '#ffc928';
-const _pulseColor = '#1f9d61';
+const _approachRouteColor = '#ffc72c';
+const _pulseColor = '#34c77b';
+const _otherTaxiSize = 0.8;
 
 class ZamoraMapState extends State<ZamoraMap> {
   late Future<String> _style = rootBundle.loadString(
@@ -94,6 +138,8 @@ class ZamoraMapState extends State<ZamoraMap> {
   GeoCoordinate? _drawnDestination;
   GeoCoordinate? _drawnVehicle;
   double? _drawnHeading;
+  final _taxiSymbols = <String, Symbol>{};
+  final _drawnTaxis = <String, TaxiMarker>{};
   Line? _casing;
   Line? _routeLine;
   List<GeoCoordinate>? _drawnRoute;
@@ -104,6 +150,11 @@ class ZamoraMapState extends State<ZamoraMap> {
   bool _pulseBusy = false;
   DateTime _pulseStart = DateTime.now();
   DateTime? _lastFollow;
+
+  // A finger is on the map, and the camera moved while it was: moves made
+  // by the app (recentre, framing a route) are not the person choosing.
+  bool _fingerDown = false;
+  bool _movedByFinger = false;
 
   @override
   void initState() {
@@ -128,6 +179,8 @@ class ZamoraMapState extends State<ZamoraMap> {
     _drawnDestination = null;
     _drawnVehicle = null;
     _drawnHeading = null;
+    _taxiSymbols.clear();
+    _drawnTaxis.clear();
     _casing = null;
     _routeLine = null;
     _drawnRoute = null;
@@ -172,6 +225,10 @@ class ZamoraMapState extends State<ZamoraMap> {
 
   void recenter() =>
       _animate(CameraUpdate.newLatLngZoom(_latLng(zamoraCenter), _cityZoom));
+
+  /// Moves [point] to the centre without changing the zoom.
+  void panTo(GeoCoordinate point) =>
+      _animate(CameraUpdate.newLatLng(_latLng(point)));
 
   void focusOn(GeoCoordinate point) =>
       _animate(CameraUpdate.newLatLngZoom(_latLng(point), _pointZoom));
@@ -218,6 +275,25 @@ class ZamoraMapState extends State<ZamoraMap> {
     final controller = _controller;
     if (!_ready || controller == null) return;
     unawaited(controller.animateCamera(update, duration: duration));
+  }
+
+  void _onCameraMove() {
+    if (!_ready || !_fingerDown || _movedByFinger || !widget.interactive) {
+      return;
+    }
+    _movedByFinger = true;
+    widget.onMoveStarted?.call();
+  }
+
+  /// Also after a fling, which keeps moving once the finger is up.
+  void _onCameraIdle() {
+    final byFinger = _movedByFinger;
+    _movedByFinger = false;
+    final center = _controller?.cameraPosition?.target;
+    if (!byFinger || center == null || _disposed) return;
+    widget.onCenterChosen?.call(
+      GeoCoordinate(center.latitude, center.longitude),
+    );
   }
 
   void _maybeFollow() {
@@ -286,39 +362,84 @@ class ZamoraMapState extends State<ZamoraMap> {
     await _syncRoute(controller);
     if (_stale(generation)) return;
 
+    // After each await, a reloaded style (new generation) has already
+    // forgotten what was drawn: writing the old symbols back would break it.
     if (widget.pickup != _drawnPickup) {
-      _pickupSymbol = await _syncSymbol(
+      final pickup = widget.pickup;
+      final symbol = await _syncSymbol(
         controller,
         _pickupSymbol,
-        widget.pickup,
+        pickup,
         pickupIconName,
       );
-      _drawnPickup = widget.pickup;
+      if (_stale(generation)) return;
+      _pickupSymbol = symbol;
+      _drawnPickup = pickup;
     }
-    if (_stale(generation)) return;
 
     if (widget.destination != _drawnDestination) {
-      _destinationSymbol = await _syncSymbol(
+      final destination = widget.destination;
+      final symbol = await _syncSymbol(
         controller,
         _destinationSymbol,
-        widget.destination,
+        destination,
         destinationIconName,
       );
-      _drawnDestination = widget.destination;
+      if (_stale(generation)) return;
+      _destinationSymbol = symbol;
+      _drawnDestination = destination;
     }
-    if (_stale(generation)) return;
 
     if (widget.vehicle != _drawnVehicle ||
         widget.vehicleHeading != _drawnHeading) {
-      _vehicleSymbol = await _syncSymbol(
+      final vehicle = widget.vehicle;
+      final heading = widget.vehicleHeading;
+      final symbol = await _syncSymbol(
         controller,
         _vehicleSymbol,
-        widget.vehicle,
+        vehicle,
         taxiIconName,
-        rotate: widget.vehicleHeading,
+        rotate: heading,
       );
-      _drawnVehicle = widget.vehicle;
-      _drawnHeading = widget.vehicleHeading;
+      if (_stale(generation)) return;
+      _vehicleSymbol = symbol;
+      _drawnVehicle = vehicle;
+      _drawnHeading = heading;
+    }
+    await _syncTaxis(controller, generation);
+  }
+
+  Future<void> _syncTaxis(
+    MapLibreMapController controller,
+    int generation,
+  ) async {
+    final wanted = {for (final taxi in widget.taxis) taxi.id: taxi};
+    final gone = [
+      for (final entry in _taxiSymbols.entries)
+        if (!wanted.containsKey(entry.key)) entry,
+    ];
+    if (gone.isNotEmpty) {
+      await controller.removeSymbols([for (final entry in gone) entry.value]);
+      if (_stale(generation)) return;
+      for (final entry in gone) {
+        _taxiSymbols.remove(entry.key);
+        _drawnTaxis.remove(entry.key);
+      }
+    }
+    for (final taxi in wanted.values) {
+      if (_stale(generation)) return;
+      if (_drawnTaxis[taxi.id] == taxi) continue;
+      final symbol = await _syncSymbol(
+        controller,
+        _taxiSymbols[taxi.id],
+        taxi.position,
+        taxiIconName,
+        rotate: taxi.heading,
+        size: _otherTaxiSize,
+      );
+      if (_stale(generation)) return;
+      if (symbol != null) _taxiSymbols[taxi.id] = symbol;
+      _drawnTaxis[taxi.id] = taxi;
     }
   }
 
@@ -328,6 +449,7 @@ class ZamoraMapState extends State<ZamoraMap> {
     GeoCoordinate? target,
     String icon, {
     double rotate = 0,
+    double size = 1,
   }) async {
     if (target == null) {
       if (current != null) await controller.removeSymbols([current]);
@@ -336,7 +458,7 @@ class ZamoraMapState extends State<ZamoraMap> {
     final options = SymbolOptions(
       geometry: _latLng(target),
       iconImage: icon,
-      iconSize: 1,
+      iconSize: size,
       iconRotate: rotate,
     );
     if (current == null) return controller.addSymbol(options);
@@ -491,58 +613,70 @@ class ZamoraMapState extends State<ZamoraMap> {
         }
         return Stack(
           children: [
-            MapLibreMap(
-              key: ValueKey(_generation),
-              styleString: snapshot.data!,
-              initialCameraPosition: CameraPosition(
-                target: _latLng(zamoraCenter),
-                zoom: _cityZoom,
-              ),
-              minMaxZoomPreference: const MinMaxZoomPreference(11, 19),
-              cameraTargetBounds: CameraTargetBounds(
-                LatLngBounds(
-                  southwest: const LatLng(-4.14, -79.02),
-                  northeast: const LatLng(-4.00, -78.88),
+            Listener(
+              onPointerDown: (_) => _fingerDown = true,
+              onPointerUp: (_) => _fingerDown = false,
+              onPointerCancel: (_) => _fingerDown = false,
+              child: MapLibreMap(
+                key: ValueKey(_generation),
+                styleString: snapshot.data!,
+                initialCameraPosition: CameraPosition(
+                  target: _latLng(zamoraCenter),
+                  zoom: _cityZoom,
                 ),
+                minMaxZoomPreference: const MinMaxZoomPreference(11, 19),
+                cameraTargetBounds: CameraTargetBounds(
+                  LatLngBounds(
+                    southwest: const LatLng(-4.14, -79.02),
+                    northeast: const LatLng(-4.00, -78.88),
+                  ),
+                ),
+                trackCameraPosition: true,
+                tiltGesturesEnabled: false,
+                rotateGesturesEnabled: false,
+                compassEnabled: false,
+                // Routes at the bottom, the pulse above them, icons on top.
+                annotationOrder: const [
+                  AnnotationType.fill,
+                  AnnotationType.line,
+                  AnnotationType.circle,
+                  AnnotationType.symbol,
+                ],
+                // Taps on icons or routes still choose a point on the map.
+                annotationConsumeTapEvents: const [AnnotationType.fill],
+                // The map viewport ends before the sheet: its attribution
+                // remains accessible. Full notices are also in the app menu.
+                attributionButtonPosition:
+                    AttributionButtonPosition.bottomRight,
+                attributionButtonMargins: math.Point(
+                  12,
+                  12 + widget.bottomInset,
+                ),
+                onMapCreated: (controller) => _controller = controller,
+                onCameraMove: (_) => _onCameraMove(),
+                onCameraIdle: _onCameraIdle,
+                onStyleLoadedCallback: () {
+                  if (!mounted) return;
+                  _loadTimer?.cancel();
+                  _forgetDrawn();
+                  setState(() {
+                    _ready = true;
+                    _loadTimedOut = false;
+                  });
+                  _scheduleSync();
+                },
+                onMapClick: (_, point) => _handleTap(point),
+                onMapLongClick: (_, point) => _handleTap(point),
               ),
-              trackCameraPosition: true,
-              tiltGesturesEnabled: false,
-              rotateGesturesEnabled: false,
-              compassEnabled: false,
-              // Routes at the bottom, the pulse above them, icons on top.
-              annotationOrder: const [
-                AnnotationType.fill,
-                AnnotationType.line,
-                AnnotationType.circle,
-                AnnotationType.symbol,
-              ],
-              // Taps on icons or routes still choose a point on the map.
-              annotationConsumeTapEvents: const [AnnotationType.fill],
-              // The map viewport ends before the sheet: its attribution
-              // remains accessible. Full notices are also in the app menu.
-              attributionButtonPosition: AttributionButtonPosition.bottomRight,
-              onMapCreated: (controller) => _controller = controller,
-              onStyleLoadedCallback: () {
-                if (!mounted) return;
-                _loadTimer?.cancel();
-                _forgetDrawn();
-                setState(() {
-                  _ready = true;
-                  _loadTimedOut = false;
-                });
-                _scheduleSync();
-              },
-              onMapClick: (_, point) => _handleTap(point),
-              onMapLongClick: (_, point) => _handleTap(point),
             ),
             if (!_ready)
               Positioned(
-                bottom: 48,
+                bottom: 48 + widget.bottomInset,
                 left: 16,
                 right: 16,
                 child: Material(
-                  color: const Color(0xfff8faf8),
-                  borderRadius: BorderRadius.circular(12),
+                  color: const Color(0xff1a2128),
+                  borderRadius: BorderRadius.circular(16),
                   child: Padding(
                     padding: const EdgeInsets.all(12),
                     child:

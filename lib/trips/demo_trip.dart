@@ -6,46 +6,10 @@ import 'package:flutter/foundation.dart';
 import '../maps/geo_coordinate.dart';
 import '../maps/geo_math.dart';
 import '../maps/route_service.dart';
+import 'trip.dart';
+import 'trip_controller.dart';
 
-/// States of a simulated trip. Nothing here talks to a real driver.
-sealed class TripPhase {
-  const TripPhase();
-}
-
-final class SearchingDriver extends TripPhase {
-  const SearchingDriver();
-}
-
-final class DriverApproaching extends TripPhase {
-  const DriverApproaching({required this.etaSeconds});
-
-  /// Based on the real street route; the animation itself is sped up.
-  final int etaSeconds;
-}
-
-final class DriverArrived extends TripPhase {
-  const DriverArrived();
-}
-
-final class OnTrip extends TripPhase {
-  const OnTrip({this.remainingSeconds});
-
-  /// Null when no destination was set: the passenger tells the driver.
-  final int? remainingSeconds;
-}
-
-final class TripFinished extends TripPhase {
-  const TripFinished();
-}
-
-final class TripCancelled extends TripPhase {
-  const TripCancelled();
-}
-
-final class TripFailed extends TripPhase {
-  const TripFailed(this.message);
-  final String message;
-}
+export 'trip_controller.dart';
 
 /// Where the demo driver starts: about 800 m from the pickup, inside the
 /// Zamora test area.
@@ -64,8 +28,18 @@ GeoCoordinate demoDriverStart(GeoCoordinate pickup) {
 /// Below this movement per tick the heading is not recomputed (noise).
 const _headingMinMeters = 0.5;
 
+/// The demo's taxi card. Nothing here talks to a real driver.
+const demoTripDriver = TripDriver(
+  name: 'Conductor de prueba',
+  plate: 'ZTX-001',
+  color: 'Amarillo',
+  vehicle: 'Taxi',
+  unit: '00',
+  cooperative: 'Demo de Ztaxi',
+);
+
 /// Drives the simulated trip with timers so it can be tested with fake time.
-class DemoTripController extends ChangeNotifier {
+class DemoTripController extends TripController {
   DemoTripController({
     required this.pickup,
     this.tripRoute,
@@ -98,31 +72,45 @@ class DemoTripController extends ChangeNotifier {
   bool _started = false;
   bool _stopped = false;
 
+  @override
   TripPhase get phase => _phase;
 
   /// The simulated taxi position, when it is on the map.
+  @override
   GeoCoordinate? get vehicle => _vehicle;
+
+  @override
+  TripDriver? get driver => _phase is SearchingDriver ? null : demoTripDriver;
+
+  @override
+  String? get notice => null;
 
   /// The street route from the driver to the pickup, while approaching.
   List<GeoCoordinate>? get approachPath => _approachPath;
 
   /// Compass heading of the taxi, in degrees (0 = north).
+  @override
   double get heading => _heading;
 
   /// The street route still ahead of the taxi (shrinks as it moves).
+  @override
   List<GeoCoordinate>? get remainingRoute => _remainingRoute;
 
   /// Progress (0..1) of the current leg: approach or ride.
+  @override
   double get progress => _progress;
 
   /// Without a destination the passenger ends the ride themselves.
+  @override
   bool get canFinish => _phase is OnTrip && tripRoute == null;
 
+  @override
   bool get canCancel => switch (_phase) {
     SearchingDriver() || DriverApproaching() || DriverArrived() => true,
     OnTrip() || TripFinished() || TripCancelled() || TripFailed() => false,
   };
 
+  @override
   void start() {
     if (_started) return;
     _started = true;
@@ -130,6 +118,7 @@ class DemoTripController extends ChangeNotifier {
     _timer = Timer(searchDuration, () => unawaited(_findDriver()));
   }
 
+  @override
   void cancel() {
     if (_stopped || !canCancel) return;
     _stop();
@@ -140,6 +129,7 @@ class DemoTripController extends ChangeNotifier {
   }
 
   /// Ends a ride that has no destination route.
+  @override
   void finish() {
     if (_stopped || !canFinish) return;
     _stop();
@@ -185,7 +175,7 @@ class DemoTripController extends ChangeNotifier {
   void _ride() {
     final route = tripRoute;
     if (route == null) {
-      _setPhase(const OnTrip());
+      _setPhase(const OnTrip(hasDestination: false));
       return;
     }
     _animate(

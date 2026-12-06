@@ -40,7 +40,7 @@ void main() {
     expect(find.text('9 min'), findsOneWidget);
     expect(find.text(fareNotice), findsOneWidget);
     expect(find.textContaining(r'$'), findsNothing);
-    await tester.tap(find.text('Solicitar Ztaxi de prueba'));
+    await tester.tap(find.text('Pedir Ztaxi'));
     expect(requested, isTrue);
   });
 
@@ -60,7 +60,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Solicitar Ztaxi de prueba'), findsNothing);
+    expect(find.text('Pedir Ztaxi'), findsNothing);
     await tester.tap(find.text('Reintentar'));
     expect(retried, isTrue);
   });
@@ -72,6 +72,7 @@ void main() {
           phase: phase,
           progress: 0.4,
           canCancel: phase is SearchingDriver,
+          driver: demoTripDriver,
           onCancel: () {},
           onDone: () {},
         ),
@@ -101,7 +102,7 @@ void main() {
     await tester.pumpWidget(
       _wrap(
         ActiveTripPanel(
-          phase: const OnTrip(),
+          phase: const OnTrip(hasDestination: false),
           progress: 0,
           canCancel: false,
           canFinish: true,
