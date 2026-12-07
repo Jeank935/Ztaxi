@@ -85,6 +85,7 @@ void main() {
             200,
           );
         }),
+        baseUrl: 'https://geocoder.test',
         throttle: RequestThrottle(interval: Duration.zero),
       );
       await service.addressFor(const GeoCoordinate(-4.06910, -78.95670));
@@ -93,6 +94,7 @@ void main() {
 
       final offline = NominatimAddressService(
         client: MockClient((_) async => throw http.ClientException('offline')),
+        baseUrl: 'https://geocoder.test',
         throttle: RequestThrottle(interval: Duration.zero),
       );
       expect(await offline.addressFor(zamoraCenter), isNull);
@@ -111,6 +113,7 @@ void main() {
           200,
         );
       }),
+      baseUrl: 'https://geocoder.test',
       throttle: RequestThrottle(interval: Duration.zero),
     );
     final results = await Future.wait([
@@ -119,5 +122,43 @@ void main() {
     ]);
     expect(results, ['Calle B', 'Calle B']);
     expect(calls, 1);
+  });
+
+  test('disabled, insecure and public lookups make no request', () async {
+    var calls = 0;
+    final client = MockClient((_) async {
+      calls++;
+      return http.Response('Unexpected call', 503);
+    });
+    for (final service in [
+      NominatimAddressService(client: client),
+      for (final url in [
+        '',
+        'http://geocoder.test',
+        'https://NOMINATIM.OPENSTREETMAP.ORG./path',
+      ])
+        NominatimAddressService(client: client, baseUrl: url),
+    ]) {
+      expect(await service.addressFor(zamoraCenter), isNull);
+    }
+    expect(calls, 0);
+  });
+
+  test('a redirect does not send coordinates to another host', () async {
+    final sent = <http.Request>[];
+    final service = NominatimAddressService(
+      baseUrl: 'https://geocoder.test',
+      client: MockClient((request) async {
+        sent.add(request);
+        return http.Response(
+          '{"address":{"road":"Calle A"}}',
+          302,
+          headers: {'location': 'http://elsewhere.test?${request.url.query}'},
+        );
+      }),
+    );
+    expect(await service.addressFor(zamoraCenter), isNull);
+    expect(sent.single.followRedirects, isFalse);
+    expect(sent.single.url.host, 'geocoder.test');
   });
 }

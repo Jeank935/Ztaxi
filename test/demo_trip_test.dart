@@ -150,13 +150,31 @@ void main() {
     });
   });
 
-  test('a missing driver route ends in a readable failure', () {
+  test('a trip with a marked destination works without street routes', () {
     fakeAsync((async) {
-      final trip = _controller(_FakeRoutes(fail: true));
+      final trip = DemoTripController(
+        pickup: _pickup,
+        hasDestination: true,
+        routes: _FakeRoutes(fail: true),
+        searchDuration: const Duration(seconds: 2),
+        approachDuration: const Duration(seconds: 4),
+        arrivalPause: const Duration(seconds: 2),
+      );
       trip.start();
       async.elapse(const Duration(seconds: 3));
-      expect(trip.phase, isA<TripFailed>());
-      expect((trip.phase as TripFailed).message, isNotEmpty);
+      expect(trip.phase, isA<DriverApproaching>());
+      expect((trip.phase as DriverApproaching).etaSeconds, isNull);
+      expect(trip.remainingRoute, isNull);
+      async.elapse(const Duration(seconds: 3));
+      expect(trip.phase, isA<DriverArrived>());
+      expect(trip.vehicle, _pickup);
+      async.elapse(const Duration(seconds: 2));
+      expect(trip.phase, isA<OnTrip>());
+      expect((trip.phase as OnTrip).hasDestination, isTrue);
+      expect((trip.phase as OnTrip).remainingSeconds, isNull);
+      expect(trip.canFinish, isTrue);
+      trip.finish();
+      expect(trip.phase, isA<TripFinished>());
       trip.dispose();
     });
   });

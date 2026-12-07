@@ -333,7 +333,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       setState(
         () =>
             _route = const RouteFailed(
-              'No se pudo calcular la ruta por calles. Revisa tu conexión.',
+              'La ruta por calles no está disponible. Puedes pedir tu taxi.',
             ),
       );
     }
@@ -345,8 +345,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _requestTrip() {
+    if (_stage != _Stage.reviewing) return;
     final route = _route;
-    if (route is RouteReady) _startTrip(route.route);
+    if (route is RouteLoading) return;
+    _startTrip(route is RouteReady ? route.route : null);
   }
 
   void _startTrip(TripRoute? tripRoute) {
@@ -359,6 +361,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         trips == null
             ? DemoTripController(
               pickup: pickup,
+              hasDestination: _selection.destination != null,
               tripRoute: tripRoute,
               routes: _routes,
             )
@@ -449,6 +452,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _showMessage(
             _trip?.canCancel ?? false
                 ? 'Usa «Cancelar viaje» para salir de la simulación.'
+                : _trip?.canFinish ?? false
+                ? 'Toca «Llegué a mi destino» al terminar la simulación.'
                 : 'El viaje simulado termina en unos segundos.',
           );
         } else if (_trip?.canCancel ?? false) {

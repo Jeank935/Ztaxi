@@ -6,13 +6,8 @@ import 'package:http/http.dart' as http;
 import 'geo_coordinate.dart';
 import 'osm_client.dart';
 
-/// Public OSRM demo server: light, non-commercial use, 1 request/second.
-/// Replace it with an own instance (`--dart-define=ZTAXI_OSRM_URL=...`)
-/// before any public launch.
-const osrmBaseUrl = String.fromEnvironment(
-  'ZTAXI_OSRM_URL',
-  defaultValue: 'https://router.project-osrm.org',
-);
+/// Approved instance, set with `--dart-define=ZTAXI_OSRM_URL=...`.
+const osrmBaseUrl = String.fromEnvironment('ZTAXI_OSRM_URL');
 
 /// A driving route along streets.
 class TripRoute {
@@ -43,7 +38,7 @@ abstract interface class RouteService {
 TripRoute parseOsrmRoute(Map<String, dynamic> json) {
   final routes = json['routes'];
   if (json['code'] != 'Ok' || routes is! List || routes.isEmpty) {
-    throw RouteUnavailable('No route: ${json['code']}');
+    throw const RouteUnavailable('No route');
   }
   final route = routes.first;
   if (route is! Map) throw const RouteUnavailable('Malformed route');
@@ -97,16 +92,16 @@ class OsrmRouteService implements RouteService {
     final cached = _cache.get(key);
     if (cached != null) return cached;
 
-    final uri = Uri.parse(
-      '$baseUrl/route/v1/driving/'
-      '${from.longitude},${from.latitude};${to.longitude},${to.latitude}',
-    ).replace(queryParameters: {'overview': 'full', 'geometries': 'geojson'});
+    final endpoint = configuredOsmEndpoint(baseUrl);
+    if (endpoint == null) throw const RouteUnavailable('Disabled');
+    final uri = endpoint.replace(
+      path:
+          '${endpoint.path.replaceFirst(RegExp(r'/+$'), '')}/route/v1/driving/'
+          '${from.longitude},${from.latitude};${to.longitude},${to.latitude}',
+      queryParameters: {'overview': 'full', 'geometries': 'geojson'},
+    );
     try {
-      final response = await _throttle.run(
-        () => _client
-            .get(uri, headers: {'User-Agent': ztaxiUserAgent})
-            .timeout(osmRequestTimeout),
-      );
+      final response = await _throttle.run(() => requestOsm(_client, uri));
       // OSRM answers "no route" with a 400 and a JSON body.
       if (response.statusCode != 200 && response.statusCode != 400) {
         throw RouteUnavailable('HTTP ${response.statusCode}');
@@ -122,13 +117,13 @@ class OsrmRouteService implements RouteService {
       rethrow;
     } on TimeoutException {
       throw const RouteUnavailable('Timeout');
-    } on http.ClientException catch (error) {
-      throw RouteUnavailable('Network: ${error.message}');
+    } on http.ClientException {
+      throw const RouteUnavailable('Network');
     } on FormatException {
       throw const RouteUnavailable('Invalid JSON');
-    } on Exception catch (error) {
+    } on Exception {
       // E.g. TLS or socket errors that package:http does not wrap.
-      throw RouteUnavailable('Network: $error');
+      throw const RouteUnavailable('Network');
     }
   }
 }

@@ -75,8 +75,6 @@ class RouteReviewPanel extends StatelessWidget {
         ],
         RouteFailed(:final message) => [
           NoticeCard(text: message, tone: NoticeTone.problem),
-          const SizedBox(height: 12),
-          OutlinedButton(onPressed: onRetry, child: const Text('Reintentar')),
         ],
         RouteReady(:final route) => [
           Row(
@@ -98,16 +96,20 @@ class RouteReviewPanel extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          const _FareNote(text: fareNotice),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: onRequest,
-            icon: const Icon(Icons.local_taxi_rounded),
-            label: const Text('Pedir Ztaxi'),
-          ),
         ],
       },
+      if (route is! RouteLoading) ...[
+        const SizedBox(height: 14),
+        const _FareNote(text: fareNotice),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          onPressed: onRequest,
+          icon: const Icon(Icons.local_taxi_rounded),
+          label: const Text('Pedir Ztaxi'),
+        ),
+      ],
+      if (route is RouteFailed)
+        TextButton(onPressed: onRetry, child: const Text('Reintentar')),
       const SizedBox(height: 4),
       TextButton(onPressed: onEdit, child: const Text('Cambiar puntos')),
     ],
@@ -137,7 +139,7 @@ class ActiveTripPanel extends StatelessWidget {
   final VoidCallback onCancel;
   final VoidCallback onDone;
 
-  /// A ride without a destination is ended by the passenger.
+  /// A simulated ride without a route is ended by the passenger.
   final bool canFinish;
   final VoidCallback? onFinish;
 
@@ -159,6 +161,10 @@ class ActiveTripPanel extends StatelessWidget {
       'Buscando un taxi…',
       'Avisamos primero a los taxis más cercanos. Si nadie acepta en 3 '
           'minutos, te lo diremos.',
+    ),
+    DriverApproaching(etaSeconds: null) when simulated => (
+      'Tu Ztaxi está en camino',
+      'Simulación de llegada. El taxi aparecerá en el punto de recogida.',
     ),
     DriverApproaching() when simulated => (
       'Tu Ztaxi está en camino',
@@ -199,9 +205,11 @@ class ActiveTripPanel extends StatelessWidget {
       OnTrip(:final remainingSeconds) => remainingSeconds,
       _ => null,
     };
-    final moving =
-        phase is DriverApproaching ||
-        (phase is OnTrip && (phase as OnTrip).hasDestination);
+    final moving = switch (phase) {
+      DriverApproaching() => !simulated || eta != null,
+      OnTrip(:final hasDestination) => hasDestination && !canFinish,
+      _ => false,
+    };
     final assigned = driver;
     final showDriver =
         assigned != null &&

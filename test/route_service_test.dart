@@ -87,6 +87,7 @@ void main() {
         calls++;
         return http.Response(jsonEncode(_okBody()), 200);
       }),
+      baseUrl: 'https://routing.test',
       throttle: RequestThrottle(interval: Duration.zero),
     );
     await service.drivingRoute(_from, _to);
@@ -97,6 +98,7 @@ void main() {
   test('server and network errors become RouteUnavailable', () async {
     final failing = OsrmRouteService(
       client: MockClient((_) async => http.Response('busy', 503)),
+      baseUrl: 'https://routing.test',
       throttle: RequestThrottle(interval: Duration.zero),
     );
     await expectLater(
@@ -105,10 +107,67 @@ void main() {
     );
     final offline = OsrmRouteService(
       client: MockClient((_) async => throw http.ClientException('offline')),
+      baseUrl: 'https://routing.test',
       throttle: RequestThrottle(interval: Duration.zero),
     );
     await expectLater(
       offline.drivingRoute(_from, _to),
+      throwsA(isA<RouteUnavailable>()),
+    );
+  });
+
+  test('disabled, insecure and public routing make no request', () async {
+    var calls = 0;
+    final client = MockClient((_) async {
+      calls++;
+      return http.Response('Unexpected call', 503);
+    });
+    for (final service in [
+      OsrmRouteService(client: client),
+      for (final url in [
+        '',
+        'http://routing.test',
+        'https://ROUTER.PROJECT-OSRM.ORG./path',
+        'https://routing.openstreetmap.de/routed-car',
+      ])
+        OsrmRouteService(client: client, baseUrl: url),
+    ]) {
+      await expectLater(
+        service.drivingRoute(_from, _to),
+        throwsA(isA<RouteUnavailable>()),
+      );
+    }
+    expect(calls, 0);
+  });
+
+  test('a redirect does not send coordinates to another host', () async {
+    final sent = <http.Request>[];
+    final service = OsrmRouteService(
+      baseUrl: 'https://routing.test',
+      client: MockClient((request) async {
+        sent.add(request);
+        return http.Response(
+          jsonEncode(_okBody()),
+          307,
+          headers: {'location': 'https://elsewhere.test${request.url.path}'},
+        );
+      }),
+    );
+    await expectLater(
+      service.drivingRoute(_from, _to),
+      throwsA(isA<RouteUnavailable>()),
+    );
+    expect(sent.single.followRedirects, isFalse);
+    expect(sent.single.url.host, 'routing.test');
+  });
+
+  test('OSRM no route responses become RouteUnavailable', () async {
+    final service = OsrmRouteService(
+      baseUrl: 'https://routing.test',
+      client: MockClient((_) async => http.Response('{"code":"NoRoute"}', 400)),
+    );
+    await expectLater(
+      service.drivingRoute(_from, _to),
       throwsA(isA<RouteUnavailable>()),
     );
   });

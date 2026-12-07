@@ -6,13 +6,8 @@ import 'package:http/http.dart' as http;
 import 'geo_coordinate.dart';
 import 'osm_client.dart';
 
-/// Public Nominatim: only lookups triggered by the user, 1 request/second,
-/// cached answers. Replace it (`--dart-define=ZTAXI_NOMINATIM_URL=...`)
-/// before any public launch.
-const nominatimBaseUrl = String.fromEnvironment(
-  'ZTAXI_NOMINATIM_URL',
-  defaultValue: 'https://nominatim.openstreetmap.org',
-);
+/// Approved instance, set with `--dart-define=ZTAXI_NOMINATIM_URL=...`.
+const nominatimBaseUrl = String.fromEnvironment('ZTAXI_NOMINATIM_URL');
 
 abstract interface class AddressService {
   /// A short readable address, or null when none is available.
@@ -85,7 +80,10 @@ class NominatimAddressService implements AddressService {
   }
 
   Future<String?> _fetch(String key, String lat, String lon) async {
-    final uri = Uri.parse('$baseUrl/reverse').replace(
+    final endpoint = configuredOsmEndpoint(baseUrl);
+    if (endpoint == null) return null;
+    final uri = endpoint.replace(
+      path: '${endpoint.path.replaceFirst(RegExp(r'/+$'), '')}/reverse',
       queryParameters: {
         'format': 'jsonv2',
         'lat': lat,
@@ -96,11 +94,7 @@ class NominatimAddressService implements AddressService {
       },
     );
     try {
-      final response = await _throttle.run(
-        () => _client
-            .get(uri, headers: {'User-Agent': ztaxiUserAgent})
-            .timeout(osmRequestTimeout),
-      );
+      final response = await _throttle.run(() => requestOsm(_client, uri));
       if (response.statusCode != 200) return null;
       final body = jsonDecode(utf8.decode(response.bodyBytes));
       if (body is! Map<String, dynamic>) return null;

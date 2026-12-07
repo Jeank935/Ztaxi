@@ -17,9 +17,9 @@ La entrada predeterminada es una demo aislada: teléfono `0990000000`, código `
    - También puedes tocar un punto, o usar el botón amarillo de ubicación (GPS; pide permiso solo al tocarlo).
    - Si estás fuera del área de prueba, la app indica a cuántos km de Zamora estás y no cambia el punto.
    - Para el destino, toca «¿A dónde vas?» y mueve el mapa igual.
-2. Cada punto muestra su dirección (calle, número y barrio cuando existen) en lugar de coordenadas.
-3. Con solo la recogida, «Pedir Ztaxi» pide el taxi; el destino es opcional y se le puede decir al conductor. Si se marca destino, «Ver ruta y pedir» dibuja la ruta por calles con distancia y tiempo. **La app no muestra precio:** en Zamora casi no se usa taxímetro y cada conductor cobra su tarifa fija habitual, acordada con el pasajero.
-4. «Pedir Ztaxi» simula el viaje: un pulso en la recogida mientras busca, un taxi visto desde arriba que gira con las calles y se acerca por la ruta (que se acorta detrás de él), llegada, viaje y fin. La cámara acompaña al taxi y la animación va más rápido que el tiempo real. No hay conductores reales, no se guarda nada y no se cobra.
+2. El mapa conserva los puntos marcados. La dirección de cada punto aparece si hay un proveedor configurado; en caso contrario se muestran sus coordenadas.
+3. Con solo la recogida, «Pedir Ztaxi» pide el taxi. Con un destino marcado, puedes revisar ambos puntos y pedirlo aunque la ruta por calles esté desactivada. Cuando hay ruta, se muestran la distancia y el tiempo. La app informa de la tarifa fija habitual del conductor.
+4. «Pedir Ztaxi» simula la búsqueda, llegada y viaje. Si hay ruta por calles, el taxi la recorre con una animación acelerada. Sin ruta, el taxi aparece en la recogida tras una pausa y puedes terminar el viaje con «Llegué a mi destino». La demo funciona en memoria, sin conductores reales ni cobros.
 5. En el menú del mapa, «Ingresar como taxista» abre el registro de taxista de prueba. Se guarda solo en memoria mientras la app está abierta y nadie lo revisa.
 6. Al terminar el registro, «Probar la pantalla del taxista» abre la pantalla real del taxista con pedidos simulados: «Conectarme», un pedido cercano a los pocos segundos, «Aceptar», «Llegué», «Empezar viaje» y «Terminar viaje». El taxi de la demo no se mueve.
 
@@ -27,18 +27,15 @@ El rectángulo permitido es un área técnica de prueba alrededor de Zamora, no 
 
 ## Rutas y direcciones
 
-Se usan servicios públicos con datos de OpenStreetMap, revisados el 2 de diciembre de 2026, solo para pruebas con pocos usuarios:
+La consulta de rutas y direcciones está desactivada por defecto en la demo y en el modo con servidor. Ambos permiten marcar puntos con GPS, por lo que se exige una URL HTTPS explícita, sin credenciales, consulta, fragmento ni redirecciones. La app bloquea `router.project-osrm.org`, `routing.openstreetmap.de` y `nominatim.openstreetmap.org`.
 
-| Servicio | Uso | Condiciones que se cumplen en la app |
-| --- | --- | --- |
-| Servidor de demostración de OSRM (`router.project-osrm.org`) | Ruta en auto entre dos puntos | Máximo 1 solicitud/s, uso razonable y **no comercial**, sin garantías. |
-| Nominatim (`nominatim.openstreetmap.org`) | Dirección de un punto (geocodificación inversa) | Máximo 1 solicitud/s, solo consultas que dispara el usuario (sin autocompletar), respuestas en caché, User-Agent propio de la app y atribución visible. |
-
-`lib/maps/osm_client.dart` limita las solicitudes a 1 por segundo, guarda las respuestas en caché e identifica la app con su User-Agent. **Antes de un lanzamiento público o comercial** hay que usar instancias propias (o un proveedor con contrato) y, si es posible, un backend intermedio. Se cambian sin tocar el código:
+Antes de activar consultas con datos personales, el equipo debe elegir una instancia propia o un proveedor aprobado y revisar sus condiciones, el tratamiento y retención de coordenadas y las transferencias internacionales. Cada variable se puede configurar de forma independiente con el servidor aprobado. La URL es visible en la aplicación distribuida y debe estar libre de secretos.
 
 ```powershell
 flutter build apk --release --dart-define=ZTAXI_OSRM_URL=https://rutas.ejemplo --dart-define=ZTAXI_NOMINATIM_URL=https://direcciones.ejemplo
 ```
+
+Si se habilitan, OSRM recibe las coordenadas de origen y destino y Nominatim recibe las del punto consultado con cuatro decimales. Las respuestas se guardan en memoria y cada cliente limita la frecuencia. MapLibre sigue solicitando teselas y recursos cartográficos para el área visible a OpenFreeMap y Terrain Tiles.
 
 ## Probar en Android
 
@@ -139,7 +136,7 @@ En algunos teléfonos (Xiaomi, Samsung) hay que quitar el ahorro de batería par
   - `demo_driver.dart` arma los pedidos simulados de la demo.
 - `PositionTracker` (`lib/maps/position_tracker.dart`) sigue el GPS del taxista. En Android usa un servicio en primer plano con notificación.
 - Los perfiles conservan sus campos Firestore y el formato `GeoPoint`; las ubicaciones se eligen con el mismo selector de mapa. No requiere migrar la base de datos existente.
-- El antiguo cliente de Google Directions se retiró. Las rutas vienen de OSRM y nunca se sustituyen por una línea recta presentada como ruta.
+- Si se configura OSRM, la ruta por calles viene de esa instancia.
 
 ## Licencias y proveedores
 
@@ -152,8 +149,8 @@ En algunos teléfonos (Xiaomi, Samsung) hay que quitar el ahorro de batería par
 | OpenFreeMap | Instancia pública gratuita y con uso comercial permitido según su sitio; fuente vectorial, glifos y atribuciones. No ofrece garantía SLA. El alojamiento puede cambiarse sin cambiar el modelo de viajes. |
 | OpenStreetMap | Los datos están bajo ODbL, no MIT. Debe mantenerse la atribución y revisarse ODbL si se redistribuye o modifica una base de datos. |
 | OpenMapTiles | Esquema y créditos correspondientes al proveedor. Se conserva su atribución. |
-| OSRM (servidor de demostración) | Rutas por calles. Uso razonable y no comercial, máximo 1 solicitud/s, sin garantías de disponibilidad. Aparece en «Mapas y licencias». |
-| Nominatim (OSMF) | Direcciones. Política de uso de la OSMF: 1 solicitud/s, caché, User-Agent propio, sin autocompletar ni consultas masivas. Datos ODbL con atribución a OpenStreetMap. |
+| OSRM | Motor de rutas por calles para una instancia aprobada. Aparece en «Mapas y licencias». |
+| Nominatim | Motor de geocodificación para una instancia aprobada. Usa datos ODbL con atribución a OpenStreetMap. El [servicio público de la OSMF](https://operations.osmfoundation.org/policies/nominatim/) queda deshabilitado. |
 | geolocator | Acceso al GPS del teléfono (licencia MIT). La ubicación del pasajero solo se usa en el momento para marcar la recogida. La del taxista se comparte solo mientras está conectado: aproximada para el mapa y exacta solo con el pasajero de su viaje. No se guarda el recorrido. |
 
 El mapa necesita conexión. La atribución permanece visible y abre los enlaces y las licencias. El uso de licencias permisivas no elimina los requisitos de privacidad, transporte o publicación de la aplicación.

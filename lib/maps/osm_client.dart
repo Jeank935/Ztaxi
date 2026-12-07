@@ -1,14 +1,50 @@
 import 'dart:async';
 
-/// Public OpenStreetMap services ask apps to identify themselves; the stock
-/// User-Agent of an HTTP library is refused by their usage policies.
+import 'package:http/http.dart' as http;
+
+/// Identifies the app to the configured service.
 const ztaxiUserAgent = 'Ztaxi/1.0 (app de prueba; Zamora, Ecuador)';
 
-/// Upper bound for one request to a public map service.
+/// Upper bound for one request to a map service.
 const osmRequestTimeout = Duration(seconds: 12);
 
+const _publicOsmHosts = {
+  'nominatim.openstreetmap.org',
+  'router.project-osrm.org',
+  'routing.openstreetmap.de',
+};
+
+/// Coordinates may identify a passenger, including in the demo.
+/// Enable lookup only with an explicitly configured HTTPS endpoint.
+Uri? configuredOsmEndpoint(String baseUrl) {
+  final uri = Uri.tryParse(baseUrl);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment) {
+    return null;
+  }
+  final host = uri.host.toLowerCase().replaceFirst(RegExp(r'\.+$'), '');
+  if (host.isEmpty || _publicOsmHosts.contains(host)) return null;
+  return uri;
+}
+
+/// A redirect could disclose coordinates to another provider.
+Future<http.Response> requestOsm(http.Client client, Uri uri) async {
+  final request =
+      http.Request('GET', uri)
+        ..headers['User-Agent'] = ztaxiUserAgent
+        ..followRedirects = false;
+  return client
+      .send(request)
+      .then(http.Response.fromStream)
+      .timeout(osmRequestTimeout);
+}
+
 /// Runs tasks one at a time, starting each at least [interval] after the
-/// previous one. Nominatim and the OSRM demo server allow 1 request/second.
+/// previous one.
 class RequestThrottle {
   RequestThrottle({
     this.interval = const Duration(seconds: 1),
@@ -36,7 +72,7 @@ class RequestThrottle {
   }
 }
 
-/// Small least-recently-used cache; the usage policies require caching.
+/// Small in-memory least-recently-used cache.
 class LruCache<K, V> {
   LruCache(this.capacity) : assert(capacity > 0);
 

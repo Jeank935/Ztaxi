@@ -44,9 +44,10 @@ void main() {
     expect(requested, isTrue);
   });
 
-  testWidgets('review without a route offers retry and no request', (
+  testWidgets('review without a route offers a request and a retry', (
     tester,
   ) async {
+    var requested = false;
     var retried = false;
     await tester.pumpWidget(
       _wrap(
@@ -54,13 +55,17 @@ void main() {
           pickupLabel: 'A',
           destinationLabel: 'B',
           route: const RouteFailed('No se pudo calcular la ruta.'),
-          onRequest: () {},
+          onRequest: () => requested = true,
           onEdit: () {},
           onRetry: () => retried = true,
         ),
       ),
     );
-    expect(find.text('Pedir Ztaxi'), findsNothing);
+    expect(find.text(fareNotice), findsOneWidget);
+    expect(find.text('por calles'), findsNothing);
+    expect(find.text('en auto'), findsNothing);
+    await tester.tap(find.text('Pedir Ztaxi'));
+    expect(requested, isTrue);
     await tester.tap(find.text('Reintentar'));
     expect(retried, isTrue);
   });

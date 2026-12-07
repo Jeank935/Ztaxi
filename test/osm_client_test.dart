@@ -1,8 +1,46 @@
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:ztaxi/maps/osm_client.dart';
 
 void main() {
+  test('an endpoint cannot store credentials, a query or a fragment', () {
+    for (final url in [
+      '//example.test',
+      'https:///no-host',
+      'https://user:password@example.test',
+      'https://example.test/?',
+      'https://example.test/?secret=bad',
+      'https://example.test/#',
+    ]) {
+      expect(configuredOsmEndpoint(url), isNull, reason: url);
+    }
+    expect(
+      configuredOsmEndpoint('https://example.test:8080/osm/'),
+      Uri.parse('https://example.test:8080/osm/'),
+    );
+  });
+
+  test('request timeout includes reading the response body', () {
+    fakeAsync((async) {
+      final body = StreamController<List<int>>();
+      final client = MockClient.streaming(
+        (_, _) async => http.StreamedResponse(body.stream, 200),
+      );
+      Object? error;
+      requestOsm(
+        client,
+        Uri.https('example.test', '/route'),
+      ).then<void>((_) {}, onError: (Object e) => error = e);
+      async.elapse(osmRequestTimeout);
+      expect(error, isA<TimeoutException>());
+      unawaited(body.close());
+    });
+  });
+
   test('throttle spaces requests at least one interval apart', () {
     fakeAsync((async) {
       final throttle = RequestThrottle(

@@ -42,6 +42,7 @@ const demoTripDriver = TripDriver(
 class DemoTripController extends TripController {
   DemoTripController({
     required this.pickup,
+    this.hasDestination = false,
     this.tripRoute,
     required RouteService routes,
     this.searchDuration = const Duration(seconds: 3),
@@ -52,8 +53,9 @@ class DemoTripController extends TripController {
   }) : _routes = routes;
 
   final GeoCoordinate pickup;
+  final bool hasDestination;
 
-  /// The ride to the destination; null when the passenger did not set one.
+  /// The street route, if available for the selected destination.
   final TripRoute? tripRoute;
   final RouteService _routes;
   final Duration searchDuration;
@@ -100,7 +102,7 @@ class DemoTripController extends TripController {
   @override
   double get progress => _progress;
 
-  /// Without a destination the passenger ends the ride themselves.
+  /// Without a street route the passenger ends the ride themselves.
   @override
   bool get canFinish => _phase is OnTrip && tripRoute == null;
 
@@ -154,12 +156,8 @@ class DemoTripController extends TripController {
       );
     } on RouteUnavailable {
       if (_stopped) return;
-      _setPhase(
-        const TripFailed(
-          'No se pudo simular al conductor. Revisa tu conexión e '
-          'inténtalo de nuevo.',
-        ),
-      );
+      _setPhase(const DriverApproaching());
+      _timer = Timer(approachDuration, _arrive);
     }
   }
 
@@ -175,7 +173,7 @@ class DemoTripController extends TripController {
   void _ride() {
     final route = tripRoute;
     if (route == null) {
-      _setPhase(const OnTrip(hasDestination: false));
+      _setPhase(OnTrip(hasDestination: hasDestination));
       return;
     }
     _animate(

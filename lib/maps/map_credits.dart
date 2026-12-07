@@ -12,9 +12,9 @@ Future<void> showMapCredits(BuildContext context) => showDialog<void>(
             children: [
               const Text(
                 'MapLibre muestra el mapa. OpenFreeMap sirve los datos de '
-                'OpenStreetMap con el esquema de OpenMapTiles. Las rutas se '
-                'calculan con el servidor de demostración de OSRM y las '
-                'direcciones con Nominatim, ambos con datos de OpenStreetMap. '
+                'OpenStreetMap con el esquema de OpenMapTiles. Las rutas y '
+                'direcciones están disponibles si se configura una instancia '
+                'de OSRM o Nominatim con datos de OpenStreetMap. '
                 'El relieve de los cerros usa Terrain Tiles (Mapzen, AWS Open '
                 'Data).',
               ),
