@@ -2,7 +2,7 @@
 
 ## Trabajo de privacidad y cifrado
 
-[Inventario, retención y derechos del piloto](PRIVACIDAD-PILOTO.md) · [Decisión de cifrado](CIFRADO-PILOTO.md)
+[Inventario, retención y derechos del piloto](PRIVACIDAD-PILOTO.md) · [Decisión de cifrado](CIFRADO-PILOTO.md) · [Prueba local con dos Android](tool/LOCAL-ANDROID.md)
 
 **Backend de pruebas.** Firebase Authentication gestiona cuentas anónimas y acceso de taxistas por SMS. Cloud Firestore guarda perfiles y registros en `users`, pedidos en `trips` y disponibilidad de taxistas en `available_taxis`. La región documentada es `us-east1`. Cloud Storage para fotos está pendiente de activar. Las consultas de rutas y direcciones requieren configurar una instancia HTTPS aprobada, según [Mapas de Ztaxi](MAPAS.md). La demo guarda sus viajes en memoria.
 
