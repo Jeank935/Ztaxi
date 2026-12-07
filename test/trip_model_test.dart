@@ -73,6 +73,36 @@ void main() {
     expect(trip?.driverHeading, 90);
   });
 
+  test('dispatch data stays approximate until private details are loaded', () {
+    final dispatch = {
+      'privacy_version': 1,
+      'pickup': const GeoPoint(-4.069, -78.957),
+      'status': 'buscando',
+    };
+    final offered = tripFromFirestore('t2', dispatch)!;
+    expect(offered.pickup, const GeoCoordinate(-4.069, -78.957));
+    expect(offered.passengerPhone, isNull);
+    expect(offered.destination, isNull);
+    expect(offered.reference, isNull);
+
+    final assigned =
+        tripFromFirestore(
+          't2',
+          {...dispatch, 'status': 'aceptado'},
+          privatePassenger: {
+            'passenger_name': 'Persona de prueba',
+            'passenger_phone': '+593990000099',
+            'pickup': const GeoPoint(-4.0691, -78.9567),
+            'destination': const GeoPoint(-4.072, -78.955),
+            'reference': 'Entrada de prueba',
+          },
+        )!;
+    expect(assigned.pickup, const GeoCoordinate(-4.0691, -78.9567));
+    expect(assigned.destination, const GeoCoordinate(-4.072, -78.955));
+    expect(assigned.passengerPhone, '+593990000099');
+    expect(assigned.reference, 'Entrada de prueba');
+  });
+
   test('a request the server has not stamped yet has no time', () {
     final trip = tripFromFirestore('t1', {
       'passenger_name': 'Ana',

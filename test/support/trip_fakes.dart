@@ -49,6 +49,18 @@ class FakeRoutes implements RouteService {
   }
 }
 
+/// Unlike a server listener that terminates on failure, this source can keep
+/// emitting after an error, as an async map over a snapshot stream can do.
+class ControlledTripWatch {
+  final events = StreamController<Trip?>.broadcast();
+  final tripIds = <String>[];
+
+  Stream<Trip?> watch(String tripId) {
+    tripIds.add(tripId);
+    return events.stream;
+  }
+}
+
 class FakeTracker implements PositionTracker {
   FakeTracker({this.blocked});
 

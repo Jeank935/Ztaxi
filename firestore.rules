@@ -192,24 +192,45 @@ service cloud.firestore {
         && request.resource.data.status_at == request.time;
     }
 
+    function privateTripPath(tripId) {
+      return /databases/$(database)/documents/trips/$(tripId)/private/passenger;
+    }
+
     function validRequest(tripId) {
       let trip = request.resource.data;
-      return trip.keys().hasOnly(['passenger_uid', 'passenger_name',
-          'passenger_phone', 'pickup', 'destination', 'reference', 'status',
-          'created_at', 'status_at'])
-        && trip.keys().hasAll(['passenger_uid', 'passenger_name', 'pickup',
+      let details = getAfter(privateTripPath(tripId)).data;
+      return trip.keys().hasOnly(['passenger_uid', 'privacy_version', 'pickup',
           'status', 'created_at', 'status_at'])
         && trip.passenger_uid == request.auth.uid
-        && requiredText(trip, 'passenger_name', 40)
-        && optionalText(trip, 'passenger_phone', 16)
-        && optionalText(trip, 'reference', 120)
+        && trip.privacy_version == 1
         && inZamora(trip.pickup)
-        && (trip.get('destination', null) == null || inZamora(trip.destination))
+        && roundedTo3(trip.pickup.latitude())
+        && roundedTo3(trip.pickup.longitude())
+        && math.round(details.pickup.latitude() * 1000)
+          == math.round(trip.pickup.latitude() * 1000)
+        && math.round(details.pickup.longitude() * 1000)
+          == math.round(trip.pickup.longitude() * 1000)
         && trip.status == 'buscando'
         && trip.created_at == request.time
         && trip.status_at == request.time
         && getAfter(userPath(request.auth.uid)).data.get('active_trip', null)
           == tripId;
+    }
+
+    function validPrivatePassenger(tripId) {
+      let details = request.resource.data;
+      let trip = getAfter(tripPath(tripId)).data;
+      return trip.passenger_uid == request.auth.uid
+        && trip.privacy_version == 1
+        && trip.status == 'buscando'
+        && trip.created_at == request.time
+        && details.keys().hasOnly(['passenger_name', 'passenger_phone',
+          'pickup', 'destination', 'reference'])
+        && requiredText(details, 'passenger_name', 40)
+        && optionalText(details, 'passenger_phone', 16)
+        && optionalText(details, 'reference', 120)
+        && inZamora(details.pickup)
+        && (details.get('destination', null) == null || inZamora(details.destination));
     }
 
     function passengerChange() {
@@ -247,6 +268,7 @@ service cloud.firestore {
           'driver'])
         && moves(['buscando'], 'aceptado')
         && resource.data.passenger_uid != request.auth.uid
+        && resource.data.get('privacy_version', 0) == 1
         && recentRequest()
         && request.resource.data.status_at == request.time
         && request.resource.data.driver_uid == request.auth.uid
@@ -285,7 +307,8 @@ service cloud.firestore {
       allow read: if signedIn()
         && (resource.data.passenger_uid == request.auth.uid
           || resource.data.get('driver_uid', null) == request.auth.uid
-          || (resource.data.status == 'buscando' && isApprovedDriver()));
+          || (resource.data.status == 'buscando'
+            && resource.data.privacy_version == 1 && isApprovedDriver()));
 
       allow create: if signedIn() && validRequest(tripId);
 
@@ -294,6 +317,17 @@ service cloud.firestore {
           || acceptance(tripId)
           || driverChange()
           || positionChange());
+    }
+
+    // Only the owner or assigned driver can get the details by known path.
+    // The assigned driver loses server access when the trip closes.
+    match /trips/{tripId}/private/passenger {
+      allow get: if signedIn()
+        && (get(tripPath(tripId)).data.passenger_uid == request.auth.uid
+          || (get(tripPath(tripId)).data.get('driver_uid', null) == request.auth.uid
+            && get(tripPath(tripId)).data.status in ['aceptado', 'llego', 'en_viaje']
+            && isApprovedDriver()));
+      allow create: if signedIn() && validPrivatePassenger(tripId);
     }
 
     // ---- available_taxis ----

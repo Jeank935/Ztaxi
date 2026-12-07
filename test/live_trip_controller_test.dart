@@ -37,7 +37,60 @@ class _Setup {
       )..start();
 }
 
+class _WatchingPassengerTrips extends Fake implements PassengerTrips {
+  final updates = ControlledTripWatch();
+
+  @override
+  Future<String> request(TripRequest request) async => 'watched-trip';
+
+  @override
+  Stream<Trip?> watch(String tripId) => updates.watch(tripId);
+}
+
 void main() {
+  test(
+    'replaces a failed passenger subscription even if its stream stays open',
+    () {
+      fakeAsync((async) {
+        final trips = _WatchingPassengerTrips();
+        final updates = trips.updates;
+        final controller = LiveTripController.request(
+          trips: trips,
+          routes: FakeRoutes(),
+          request: const TripRequest(pickup: pickup),
+          now: clockOf(async),
+        )..start();
+        async.flushMicrotasks();
+        expect(updates.events.hasListener, isTrue);
+        updates.events.addError(const TripException('No private data offline'));
+        async.flushMicrotasks();
+        expect(controller.notice, isNotNull);
+        expect(updates.events.hasListener, isFalse);
+
+        async.elapse(const Duration(seconds: 5));
+        expect(updates.tripIds, ['watched-trip', 'watched-trip']);
+        updates.events.add(
+          const Trip(
+            id: 'watched-trip',
+            status: TripStatus.accepted,
+            pickup: pickup,
+            passengerName: 'Ana de prueba',
+          ),
+        );
+        async.flushMicrotasks();
+        expect(controller.phase, isA<DriverApproaching>());
+        expect(controller.notice, isNull);
+        updates.events.addError(const TripException('Second failure'));
+        async.flushMicrotasks();
+        controller.dispose();
+        async.elapse(const Duration(seconds: 5));
+        expect(updates.tripIds, hasLength(2));
+        expect(updates.events.hasListener, isFalse);
+        unawaited(updates.events.close());
+      });
+    },
+  );
+
   test('follows a real trip from the request to the end of the ride', () {
     fakeAsync((async) {
       final setup = _Setup(async);

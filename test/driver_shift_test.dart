@@ -28,8 +28,8 @@ class _Setup {
   late final InMemoryTripStore store;
   final routes = FakeRoutes();
 
-  DriverShift shift({String uid = 'd1'}) => DriverShift(
-    trips: store.driver(uid),
+  DriverShift shift({String uid = 'd1', DriverTrips? trips}) => DriverShift(
+    trips: trips ?? store.driver(uid),
     availability: store.availability(uid),
     tracker: tracker,
     routes: routes,
@@ -52,13 +52,37 @@ class _Setup {
       store.writes.where((w) => w.startsWith(prefix)).length;
 }
 
-DriverShift _online(_Setup setup, FakeAsync async) {
-  final shift = setup.shift();
+DriverShift _online(_Setup setup, FakeAsync async, {DriverTrips? trips}) {
+  final shift = setup.shift(trips: trips);
   unawaited(shift.goOnline());
   async.flushMicrotasks();
   setup.tracker.move(_exact);
   async.flushMicrotasks();
   return shift;
+}
+
+class _WatchingDriverTrips extends Fake implements DriverTrips {
+  _WatchingDriverTrips({this.offer});
+
+  final Trip? offer;
+  final updates = ControlledTripWatch();
+
+  @override
+  Stream<List<Trip>> watchOpenRequests() =>
+      Stream.value([if (offer case final trip?) trip]);
+
+  @override
+  Future<void> accept(String tripId, TripDriver card) async {}
+
+  @override
+  Stream<Trip?> watch(String tripId) => updates.watch(tripId);
+
+  @override
+  Future<void> sharePosition(
+    String tripId,
+    GeoCoordinate position,
+    double heading,
+  ) async {}
 }
 
 void main() {
@@ -337,6 +361,88 @@ void main() {
       shift.dispose();
     });
   });
+
+  test(
+    'retries the same driver trip without a first snapshot or cached offer',
+    () {
+      fakeAsync((async) {
+        final trips = _WatchingDriverTrips();
+        final updates = trips.updates;
+        final shift = _online(_Setup(async), async, trips: trips);
+        unawaited(shift.accept('watched-trip'));
+        async.flushMicrotasks();
+        expect(shift.trip, isNull);
+        expect(updates.events.hasListener, isTrue);
+        updates.events.addError(const TripException('No private data offline'));
+        async.flushMicrotasks();
+        expect(shift.notice, isNotNull);
+        expect(updates.events.hasListener, isFalse);
+
+        async.elapse(const Duration(seconds: 10));
+        expect(updates.tripIds, ['watched-trip', 'watched-trip']);
+        updates.events.add(
+          const Trip(
+            id: 'watched-trip',
+            status: TripStatus.accepted,
+            pickup: pickup,
+            passengerName: 'Ana de prueba',
+          ),
+        );
+        async.flushMicrotasks();
+        expect(shift.trip?.id, 'watched-trip');
+        expect(shift.notice, isNull);
+        updates.events.addError(const TripException('Second failure'));
+        async.flushMicrotasks();
+        shift.dispose();
+        async.elapse(const Duration(seconds: 10));
+        expect(updates.tripIds, hasLength(2));
+        expect(updates.events.hasListener, isFalse);
+        unawaited(updates.events.close());
+      });
+    },
+  );
+
+  test(
+    'a GPS fix after accepting waits for the private pickup before routing',
+    () {
+      fakeAsync((async) {
+        final setup = _Setup(async);
+        final offer = Trip(
+          id: 'watched-trip',
+          status: TripStatus.searching,
+          pickup: approximatePosition(pickup),
+          passengerName: '',
+          createdAt: start,
+        );
+        final trips = _WatchingDriverTrips(offer: offer);
+        final shift = _online(setup, async, trips: trips);
+        expect(shift.requests.single.trip.pickup, offer.pickup);
+        expect(offer.pickup, isNot(pickup));
+        unawaited(shift.accept(offer.id));
+        async.flushMicrotasks();
+        expect(shift.trip?.status, TripStatus.accepted);
+
+        setup.tracker.move(near);
+        async.flushMicrotasks();
+        expect(setup.routes.requests, isEmpty);
+        expect(shift.route, isNull);
+
+        trips.updates.events.add(
+          const Trip(
+            id: 'watched-trip',
+            status: TripStatus.accepted,
+            pickup: pickup,
+            passengerName: 'Ana de prueba',
+          ),
+        );
+        async.flushMicrotasks();
+        expect(setup.routes.requests, [(near, pickup)]);
+        expect(shift.route, [near, pickup]);
+        shift.dispose();
+        unawaited(trips.updates.events.close());
+      });
+    },
+  );
 
   test('connecting twice at once follows the GPS once', () {
     fakeAsync((async) {

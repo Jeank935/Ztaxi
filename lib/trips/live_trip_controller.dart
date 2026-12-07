@@ -191,22 +191,26 @@ class LiveTripController extends TripController {
 
   void _follow(String id) {
     _tripId = id;
+    _retryTimer?.cancel();
+    _retryTimer = null;
     unawaited(_subscription?.cancel());
-    _subscription = _trips.watch(id).listen(_onTrip, onError: _onWatchError);
+    _subscription = _trips
+        .watch(id)
+        .listen(_onTrip, onError: _onWatchError, cancelOnError: true);
   }
 
-  /// A failed listener stops for good, so open it again after a moment.
+  /// Cancel the failed subscription even if its source can emit again.
   void _onWatchError(Object error) {
     log('Trip updates failed: $error', name: 'ztaxi.trips');
     if (_disposed) return;
     _subscription = null;
     _notice = _lostMessage;
-    notifyListeners();
     _retryTimer?.cancel();
     _retryTimer = Timer(_retryDelay, () {
       final id = _tripId;
       if (!_disposed && id != null) _follow(id);
     });
+    notifyListeners();
   }
 
   void _onTrip(Trip? trip) {

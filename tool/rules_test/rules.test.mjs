@@ -146,21 +146,31 @@ await env.withSecurityRulesDisabled(async (admin) => {
 });
 
 const center = new GeoPoint(-4.0691, -78.9567);
-const tripData = (uid, name, extra = {}) => ({
+const approximateCenter = new GeoPoint(-4.069, -78.957);
+const tripData = (uid, _name, extra = {}) => ({
   passenger_uid: uid,
-  passenger_name: name,
-  passenger_phone: null,
-  pickup: center,
-  destination: null,
-  reference: 'Casa verde junto a la tienda',
+  privacy_version: 1,
+  pickup: approximateCenter,
   status: 'buscando',
   created_at: serverTimestamp(),
   status_at: serverTimestamp(),
   ...extra,
 });
-function requestTrip(db, uid, name, tripId, extra = {}) {
+const passengerDetails = (name, extra = {}) => ({
+  passenger_name: name,
+  passenger_phone: '+593990000099',
+  pickup: center,
+  destination: null,
+  reference: 'Casa verde junto a la tienda',
+  ...extra,
+});
+const privateRef = (db, tripId) =>
+  doc(db, `trips/${tripId}/private/passenger`);
+
+function requestTrip(db, uid, name, tripId, extra = {}, details = {}) {
   const batch = writeBatch(db);
   batch.set(doc(db, `trips/${tripId}`), tripData(uid, name, extra));
+  batch.set(privateRef(db, tripId), passengerDetails(name, details));
   batch.set(doc(db, `users/${uid}`), { active_trip: tripId }, { merge: true });
   return batch.commit();
 }
@@ -178,7 +188,7 @@ function acceptTrip(db, uid, tripId, driverCard) {
 const setStatus = (db, tripId, status) =>
   updateDoc(doc(db, `trips/${tripId}`), { status, status_at: serverTimestamp() });
 const openRequests = (db) =>
-  getDocs(query(collection(db, 'trips'), where('status', '==', 'buscando')));
+  getDocs(query(collection(db, 'trips'), where('status', '==', 'buscando'), where('privacy_version', '==', 1)));
 
 await check('pasajero pide un taxi', 'allow', () =>
   requestTrip(passenger, 'p1', 'Ana', 't1'));
@@ -193,10 +203,42 @@ await check('pedido fuera de Zamora', 'deny', () =>
 await check('pedido a nombre de otro pasajero', 'deny', () =>
   requestTrip(otherPassenger, 'p1', 'Ana', 't3'));
 await check('referencia de mas de 120 caracteres', 'deny', () =>
-  requestTrip(otherPassenger, 'p2', 'Beto', 't3', { reference: 'r'.repeat(121) }));
+  requestTrip(otherPassenger, 'p2', 'Beto', 't3', {}, { reference: 'r'.repeat(121) }));
 await check('pasajero no apunta su viaje activo a uno ajeno', 'deny', () =>
   setDoc(doc(otherPassenger, 'users/p2'), { active_trip: 't1' }, { merge: true }));
 
+await check('el propietario puede leer sus datos exactos', 'allow', () =>
+  getDoc(privateRef(passenger, 't1')));
+await check('taxista aprobado sin asignar no lee detalles', 'deny', () =>
+  getDoc(privateRef(otherDriver, 't1')));
+await check('otro pasajero no lee detalles', 'deny', () =>
+  getDoc(privateRef(otherPassenger, 't1')));
+await check('no se publica el telefono en el documento de despacho', 'deny', () =>
+  requestTrip(otherPassenger, 'p2', 'Beto', 'leak', { passenger_phone: '+593990000099' }));
+await check('no se publica el punto exacto en el documento de despacho', 'deny', () =>
+  requestTrip(otherPassenger, 'p2', 'Beto', 'exact', { pickup: center }));
+await check('zona aproximada corresponde al punto privado', 'deny', () =>
+  requestTrip(otherPassenger, 'p2', 'Beto', 'different', { pickup: new GeoPoint(-4.08, -78.95) }));
+await check('cliente antiguo no puede crear pedido con datos mezclados', 'deny', async () => {
+  const batch = writeBatch(otherPassenger);
+  batch.set(doc(otherPassenger, 'trips/legacy-client'), {
+    passenger_uid: 'p2', ...passengerDetails('Beto'), status: 'buscando',
+    created_at: serverTimestamp(), status_at: serverTimestamp(),
+  });
+  batch.set(doc(otherPassenger, 'users/p2'), { active_trip: 'legacy-client' }, { merge: true });
+  await batch.commit();
+});
+await env.withSecurityRulesDisabled(async (admin) => {
+  const db = admin.firestore();
+  await setDoc(doc(db, 'trips/legacy'), {
+    passenger_uid: 'p1', ...passengerDetails('Ana'), status: 'buscando',
+    created_at: new Date(), status_at: new Date(),
+  });
+});
+await check('taxista no lee pedidos antiguos con datos mezclados', 'deny', () =>
+  getDoc(doc(otherDriver, 'trips/legacy')));
+await check('taxista no lista pedidos sin filtro de privacidad', 'deny', () =>
+  getDocs(query(collection(otherDriver, 'trips'), where('status', '==', 'buscando'))));
 await check('taxista aprobado ve los pedidos', 'allow', () => openRequests(otherDriver));
 await check('taxista pendiente no ve los pedidos', 'deny', () => openRequests(thirdDriver));
 await check('pasajero no ve el viaje de otro', 'deny', () =>
@@ -214,6 +256,12 @@ await check('taxista no acepta sin marcar su viaje activo', 'deny', () =>
   }));
 await check('taxista acepta con su tarjeta', 'allow', () =>
   acceptTrip(driver, 'd1', 't1', card));
+await check('taxista asignado puede leer detalles', 'allow', () =>
+  getDoc(privateRef(driver, 't1')));
+await check('taxista ajeno sigue sin acceso a detalles', 'deny', () =>
+  getDoc(privateRef(otherDriver, 't1')));
+await check('taxista asignado no modifica detalles del pasajero', 'deny', () =>
+  updateDoc(privateRef(driver, 't1'), { passenger_name: 'Alterado' }));
 await check('otro taxista no acepta un viaje tomado', 'deny', () =>
   acceptTrip(otherDriver, 'd2', 't1', {
     ...card,
@@ -244,6 +292,8 @@ await check('taxista empieza el viaje', 'allow', () => setStatus(driver, 't1', '
 await check('pasajero no cancela a bordo', 'deny', () =>
   setStatus(passenger, 't1', 'cancelado'));
 await check('taxista termina el viaje', 'allow', () => setStatus(driver, 't1', 'terminado'));
+await check('taxista pierde acceso privado al terminar el viaje', 'deny', () =>
+  getDoc(privateRef(driver, 't1')));
 await check('nadie reabre un viaje terminado', 'deny', () =>
   setStatus(driver, 't1', 'en_viaje'));
 await check('pasajero pide otro despues de terminar', 'allow', () =>
@@ -262,6 +312,7 @@ await check('pedido perdido se cierra al pedir otro', 'allow', async () => {
     status_at: serverTimestamp(),
   });
   batch.set(doc(otherPassenger, 'trips/t7'), tripData('p2', 'Beto'));
+  batch.set(privateRef(otherPassenger, 't7'), passengerDetails('Beto'));
   batch.set(doc(otherPassenger, 'users/p2'), { active_trip: 't7' }, { merge: true });
   await batch.commit();
 });

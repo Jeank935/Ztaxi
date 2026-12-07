@@ -10,10 +10,8 @@ import 'trip.dart';
 import 'trip_repository.dart';
 
 // Firestore schema (see firestore.rules):
-// trips/{id}: passenger_uid, passenger_name, passenger_phone, pickup,
-//   destination, reference, status, created_at, status_at, driver_uid,
-//   driver {name, plate, color, vehicle, unit, cooperative, phone},
-//   driver_position, driver_heading, driver_position_at.
+// trips/{id}: approximate pickup, status, timestamps and assignment.
+// trips/{id}/private/passenger: contact details and exact coordinates.
 // available_taxis/{driverUid}: position (≈110 m), heading, updated_at.
 // users/{uid}.active_trip: the person's open trip, one at a time.
 
@@ -38,11 +36,18 @@ GeoPoint _geoPoint(GeoCoordinate point) =>
 String? _text(Object? value) => value is String ? value : null;
 
 /// Reads `trips/{id}`; null when the document is missing or malformed.
-Trip? tripFromFirestore(String id, Map<String, dynamic>? data) {
+Trip? tripFromFirestore(
+  String id,
+  Map<String, dynamic>? data, {
+  Map<String, dynamic>? privatePassenger,
+}) {
   if (data == null) return null;
   final status = TripStatus.fromWire(data['status']);
-  final pickup = _point(data['pickup']);
-  final name = data['passenger_name'];
+  final split = data['privacy_version'] == 1;
+  final details = split ? privatePassenger : data;
+  final pickup = _point(details?['pickup'] ?? data['pickup']);
+  final name =
+      split && details == null ? 'Pasajero' : details?['passenger_name'];
   if (status == null || pickup == null || name is! String) return null;
   final created = data['created_at'];
   final positionAt = data['driver_position_at'];
@@ -51,10 +56,10 @@ Trip? tripFromFirestore(String id, Map<String, dynamic>? data) {
     id: id,
     status: status,
     pickup: pickup,
-    destination: _point(data['destination']),
-    reference: _text(data['reference']),
+    destination: _point(details?['destination']),
+    reference: _text(details?['reference']),
     passengerName: name,
-    passengerPhone: _text(data['passenger_phone']),
+    passengerPhone: _text(details?['passenger_phone']),
     createdAt: created is Timestamp ? created.toDate() : null,
     driverUid: _text(data['driver_uid']),
     driver: TripDriver.fromMap(data['driver']),
@@ -162,15 +167,19 @@ class FirestoreTrips implements PassengerTrips, DriverTrips {
         }
         transaction.set(trip, {
           'passenger_uid': uid,
+          'privacy_version': 1,
+          'pickup': _geoPoint(approximatePosition(request.pickup)),
+          'status': TripStatus.searching.wire,
+          'created_at': FieldValue.serverTimestamp(),
+          'status_at': FieldValue.serverTimestamp(),
+        });
+        transaction.set(trip.collection('private').doc('passenger'), {
           'passenger_name': name,
           'passenger_phone': identity?.phone,
           'pickup': _geoPoint(request.pickup),
           'destination': destination == null ? null : _geoPoint(destination),
           'reference':
               reference == null || reference.isEmpty ? null : reference,
-          'status': TripStatus.searching.wire,
-          'created_at': FieldValue.serverTimestamp(),
-          'status_at': FieldValue.serverTimestamp(),
         });
         transaction.set(_user(uid), {
           'active_trip': trip.id,
@@ -181,13 +190,66 @@ class FirestoreTrips implements PassengerTrips, DriverTrips {
   }
 
   @override
-  Stream<Trip?> watch(String tripId) => _trips
-      .doc(tripId)
-      .snapshots()
-      // Right after a request this phone may not have the document yet;
-      // "missing" from the offline cache says nothing about the server.
-      .where((snapshot) => snapshot.exists || !snapshot.metadata.isFromCache)
-      .map((snapshot) => tripFromFirestore(snapshot.id, snapshot.data()));
+  Stream<Trip?> watch(String tripId) {
+    // Private fields are immutable. Keep them in memory for this subscription,
+    // rather than reading them again on each position update.
+    Map<String, dynamic>? details;
+    final uid = _uid();
+    return _trips
+        .doc(tripId)
+        .snapshots()
+        // A missing offline cache entry says nothing about the server.
+        .where((snapshot) => snapshot.exists || !snapshot.metadata.isFromCache)
+        .asyncMap((snapshot) async {
+          if (_uid() != uid) {
+            throw const TripException(
+              'La sesión cambió. Vuelve a abrir tu viaje.',
+            );
+          }
+          return _tripForParticipant(
+            snapshot,
+            loadDetails: () async {
+              details ??= await _readPassengerDetails(snapshot.reference);
+              return details;
+            },
+          );
+        });
+  }
+
+  Future<Map<String, dynamic>?> _readPassengerDetails(
+    DocumentReference<Map<String, dynamic>> trip,
+  ) async {
+    final snapshot = await trip
+        .collection('private')
+        .doc('passenger')
+        .get(const GetOptions(source: Source.server))
+        .timeout(_writeTimeout);
+    return snapshot.data();
+  }
+
+  Future<Trip?> _tripForParticipant(
+    DocumentSnapshot<Map<String, dynamic>> snapshot, {
+    Future<Map<String, dynamic>?> Function()? loadDetails,
+  }) async {
+    final data = snapshot.data();
+    if (data?['privacy_version'] != 1) {
+      return tripFromFirestore(snapshot.id, data);
+    }
+
+    final uid = _uid();
+    final status = TripStatus.fromWire(data!['status']);
+    if (data['passenger_uid'] == uid ||
+        (data['driver_uid'] == uid && status?.hasDriver == true)) {
+      final details =
+          await (loadDetails?.call() ??
+              _readPassengerDetails(snapshot.reference));
+      if (_uid() != uid || details == null) {
+        throw const TripException('No se pudieron cargar los datos del viaje.');
+      }
+      return tripFromFirestore(snapshot.id, data, privatePassenger: details);
+    }
+    return tripFromFirestore(snapshot.id, data);
+  }
 
   @override
   Future<Trip?> activeTrip() => _guard(() async {
@@ -195,7 +257,7 @@ class FirestoreTrips implements PassengerTrips, DriverTrips {
     final tripId = user.data()?['active_trip'];
     if (tripId is! String) return null;
     final snapshot = await _trips.doc(tripId).get().timeout(_writeTimeout);
-    final trip = tripFromFirestore(snapshot.id, snapshot.data());
+    final trip = await _tripForParticipant(snapshot);
     return trip != null && trip.status.isOpen ? trip : null;
   });
 
@@ -250,6 +312,7 @@ class FirestoreTrips implements PassengerTrips, DriverTrips {
     );
     return _trips
         .where('status', isEqualTo: TripStatus.searching.wire)
+        .where('privacy_version', isEqualTo: 1)
         .where('created_at', isGreaterThan: since)
         .snapshots()
         .map(

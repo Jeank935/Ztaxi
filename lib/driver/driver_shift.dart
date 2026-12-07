@@ -92,6 +92,7 @@ class DriverShift extends ChangeNotifier {
   List<NearbyRequest> _requests = const [];
   final _dismissed = <String>{};
   Trip? _trip;
+  bool _waitingForTripDetails = false;
   String? _notice;
   bool _canOpenSettings = false;
   StreamSubscription<GeoCoordinate>? _positionSubscription;
@@ -349,10 +350,10 @@ class DriverShift extends ChangeNotifier {
       unawaited(_availability.withdraw());
       if (_positionSubscription == null) unawaited(_track());
       // Show the trip at once; the server's copy replaces it.
+      _waitingForTripDetails = true;
       if (request != null) {
         _trip = request.trip.copyWith(status: TripStatus.accepted);
         _shareIfDue(force: true);
-        _followLeg();
       }
       _followTrip(tripId);
     } on TripException catch (error) {
@@ -366,22 +367,25 @@ class DriverShift extends ChangeNotifier {
   }
 
   void _followTrip(String tripId) {
+    _tripRetry?.cancel();
+    _tripRetry = null;
     unawaited(_tripSubscription?.cancel());
     _tripSubscription = _trips
         .watch(tripId)
         .listen(
           _onTrip,
           onError: (Object error) {
+            if (_disposed) return;
             log('Trip updates failed: $error', name: 'ztaxi.driver');
             _tripSubscription = null;
             _notice = _tripLost;
-            _changed();
             _tripRetry?.cancel();
             _tripRetry = Timer(_retryDelay, () {
-              final trip = _trip;
-              if (!_disposed && trip != null) _followTrip(trip.id);
+              if (!_disposed) _followTrip(tripId);
             });
+            _changed();
           },
+          cancelOnError: true,
         );
   }
 
@@ -396,6 +400,7 @@ class DriverShift extends ChangeNotifier {
     }
     final previous = _trip;
     _trip = trip;
+    _waitingForTripDetails = false;
     if (_notice == _tripLost) _notice = null;
     if (previous?.status != trip.status) _shareIfDue(force: true);
     _followLeg();
@@ -403,6 +408,8 @@ class DriverShift extends ChangeNotifier {
   }
 
   void _followLeg() {
+    // The offer may only include an approximate pickup.
+    if (_waitingForTripDetails) return;
     final trip = _trip;
     _leg.follow(trip?.status, _position, switch (trip?.status) {
       TripStatus.accepted => trip?.pickup,
@@ -423,6 +430,7 @@ class DriverShift extends ChangeNotifier {
     unawaited(_tripSubscription?.cancel());
     _tripSubscription = null;
     _trip = null;
+    _waitingForTripDetails = false;
     _lastShared = null;
     _followLeg();
     if (_online) {
