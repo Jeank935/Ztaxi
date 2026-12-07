@@ -1,5 +1,18 @@
 # Paso 2: viajes reales (en discusión)
 
+## Trabajo de privacidad y cifrado
+
+[Inventario, retención y derechos del piloto](PRIVACIDAD-PILOTO.md) · [Decisión de cifrado](CIFRADO-PILOTO.md)
+
+**Backend de pruebas.** Firebase Authentication gestiona cuentas anónimas y acceso de taxistas por SMS. Cloud Firestore guarda perfiles y registros en `users`, pedidos en `trips` y disponibilidad de taxistas en `available_taxis`. La región documentada es `us-east1`. Cloud Storage para fotos está pendiente de activar. Las consultas de rutas y direcciones requieren configurar una instancia HTTPS aprobada, según [Mapas de Ztaxi](MAPAS.md). La demo guarda sus viajes en memoria.
+
+1. **Reducir lo que reciben los taxistas.** El pedido disponible muestra una recogida aproximada. El nombre, teléfono opcional, referencia y coordenadas exactas viven en un documento separado que solo puede leer el pasajero o el taxista aprobado asignado durante el viaje. Los pedidos antiguos con datos mezclados se excluyen de la búsqueda de taxistas. La nueva versión requiere actualizar juntos los clientes de pruebas, las reglas y el índice. Revisar los pedidos previos y la caché de instalaciones antiguas antes de migrar. Criterio de cierre: reglas en emulador y un viaje completo con dos Android.
+2. **Mantener el cifrado y definir quién controla las claves.** Firestore cifra en reposo con claves administradas por Google y la app mantiene TLS habilitado. La caché persistente de Firestore queda deshabilitada en el modo con servidor para limitar copias en el dispositivo. Las operaciones en cola ya no sobreviven al cierre del proceso. Si la evaluación de riesgos justifica control adicional, probar una base con CMEK o cifrado de campos con AES-256-GCM y claves de datos protegidas por Cloud KMS desde un servicio autenticado. Comparar qué protege cada opción, revisar IAM, rotación, restauración y revocación antes de elegir. Los clientes no deben guardar una clave compartida. El cambio actual no incorpora cifrado de campos ni llaves propias.
+3. **Documentar el tratamiento antes del piloto.** Registrar finalidades, bases de legitimación, responsables y encargados, destinatarios, retención y eliminación. Revisar el manejo de la región de Firebase, SMS y proveedores cartográficos, incluidos los datos que reciben para resolver rutas. Preparar el aviso de privacidad y el flujo de solicitudes de acceso, rectificación y eliminación. Evaluar el riesgo de la geolocalización y si corresponde una evaluación de impacto. Definir accesos administrativos y un procedimiento de incidentes.
+4. **Preparar documentos de taxistas.** Si se decide recoger fotos, usar un entorno privado con acceso del titular y revisores autorizados, plazos de conservación y eliminación comprobada. Definir la entrega de documentos, el registro de accesos y las medidas de cifrado antes de habilitar su carga.
+
+Referencias: [LOPDP y Reglamento General (SPDP)](https://www.spdp.gob.ec/docs/proteccion-de-datos-personales/general/normativa/), en particular los principios del art. 10 y las medidas de seguridad y diseño de los arts. 37 a 39. [Guías de la SPDP](https://www.spdp.gob.ec/docs/guias/), [lecturas por documento en Firestore](https://firebase.google.com/docs/firestore/security/rules-fields), [cifrado de Firestore](https://docs.cloud.google.com/firestore/native/docs/server-side-encryption) y [CMEK](https://docs.cloud.google.com/firestore/native/docs/cmek).
+
 Notas de las conversaciones del 5 de diciembre de 2026. Lo que se decida pasa a `PRODUCT.md`. La parte de viajes ya está en el código (ver abajo); los dilemas siguen sin decidir.
 
 ## Qué ya está en el código
@@ -51,17 +64,19 @@ Hecho el 5 de diciembre de 2026, siguiendo la propuesta de «Ubicación de los t
 
 - **Ingreso:** suscripción de $10 al mes por taxista (confirmado). Con los ~91 taxistas del piloto, unos $910 al mes si todos pagan.
 - **Pago único:** Play Store $25. App Store $99 al año solo si se publica en iPhone (hace falta una Mac).
-- **Costo mensual mínimo sin perder funciones:**
+- **Estimación mensual de costos**
 
 | Qué | Al mes |
 |---|---|
 | Ingreso de taxistas con Google y de pasajeros anónimos | $0 |
 | Firebase: datos, ubicación durante los viajes, notificaciones | $0–3 |
 | Servidor de rutas propio en la máquina gratis de Google Cloud (`us-east1`) | $0 |
-| Direcciones: Nominatim público con caché mientras el volumen sea bajo | $0 |
+| Direcciones: instancia propia o proveedor aprobado | Por calcular |
 | Fotos de documentos (5 GB gratis en Cloud Storage) | $0 |
 | Política de privacidad en Firebase Hosting | $0 |
-| **Total** | **$0–3** |
+| **Subtotal de partidas estimadas** | **$0–3** |
+
+Falta sumar el costo del servicio de direcciones cuando se elija la opción aprobada.
 
 - **Plan Blaze:** hace falta para las fotos y para Cloud Functions. Es gratis dentro de las cuotas, pero pide tarjeta. Al activarlo, poner una alerta de presupuesto de $5–10. La alerta solo avisa, no corta el servicio.
 - **Lo que podría disparar la cuenta:** que los taxis disponibles manden su ubicación cada pocos segundos y que cada pasajero reciba la posición exacta de todos. Eso costaría $50 o más al mes. Con el diseño de la sección de ubicación queda en ~$1.
@@ -72,7 +87,7 @@ Hecho el 5 de diciembre de 2026, siguiendo la propuesta de «Ubicación de los t
 
 ## Servidor de rutas y direcciones
 
-- **Hoy:** la app usa el servidor de demostración de OSRM, que mantienen voluntarios. Permite máximo 1 consulta por segundo, no admite uso intensivo y se puede cortar sin aviso. No sirve para producción.
+- **Hoy:** la app permite pedir taxi con los puntos marcados sin consultar rutas ni direcciones a terceros. Para habilitarlas, se requiere configurar un proveedor HTTPS aprobado.
 - **OSRM es de código abierto (licencia BSD) y permite uso comercial si lo alojamos nosotros.** Seguimos con OSRM: la app ya lo usa y solo cambia la dirección del servidor (`ZTAXI_OSRM_URL`).
 
 | Motor | Uso comercial alojado por nosotros | Nota |
@@ -85,7 +100,7 @@ Hecho el 5 de diciembre de 2026, siguiendo la propuesta de «Ubicación de los t
 - **Dónde alojarlo:**
   - Gratis: la máquina e2-micro del nivel gratuito de Google Cloud en `us-east1`, la misma región de Firestore. Alcanza para el área de Zamora. Los datos se preparan en una computadora y se suben ya procesados.
   - Producción: un servidor de 4 GB por $5–8 al mes, con rutas y direcciones de todo Ecuador.
-- **Direcciones:** Nominatim público con caché mientras haya poco uso. Se aloja Nominatim propio cuando crezca (licencia GPL, uso comercial permitido).
+- **Direcciones:** evaluar Nominatim propio o un proveedor aprobado antes de enviar coordenadas.
 - **Calidad de los datos de Zamora** (OpenStreetMap, área de prueba, consulta del 5 de diciembre de 2026):
 
 | Dato | Cantidad | Qué significa |
@@ -241,7 +256,7 @@ El pasajero entra sin verificar nada, así que alguien podría hacer pedidos de 
 **Hallazgo de la revisión de seguridad (5 de diciembre de 2026):**
 - Mientras un pedido busca taxi, todos los taxistas aprobados ven el punto exacto, el nombre y el celular que escribió el pasajero, como hoy en la radio de la cooperativa.
 - El celular no está verificado: alguien podría poner el de otra persona.
-- **Propuesta:** que el celular solo lo vea el taxista que aceptó, y quizá mostrar el punto aproximado hasta aceptar.
+- **Cambio en `feat/privacidad-lopdp-cifrado`:** mientras se busca taxi solo se comparte la zona aproximada. Los datos exactos y de contacto se reservan al taxista asignado. El número opcional sigue sin verificar.
 
 ## Fuentes
 
