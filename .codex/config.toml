@@ -1,0 +1,8 @@
+model = "gpt-6.2-sol"
+model_reasoning_effort = "medium"
+
+[agents]
+enabled = true
+
+# Usa los perfiles de agents/ para los encargos habituales. Si un encargo
+# requiere otra combinación, crea una instancia con esos valores explícitos.
