@@ -15,14 +15,14 @@ const _lostMessage =
     'intentando.';
 // The cause can be either phone's connection, so it blames neither.
 const _noSignalMessage =
-    'No recibimos la ubicación del taxi desde hace más de un minuto. Puede '
+    'No recibimos la ubicación del taxi desde hace más de 90 segundos. Puede '
     'que no esté donde lo ves en el mapa.';
 
 /// A failed listener is opened again after this long.
 const _retryDelay = Duration(seconds: 5);
 
 /// Without a new position for this long, the passenger is told the taxi
-/// lost signal. The taxi shares every 5 s while coming, every 30 s on board.
+/// lost signal. A taxi with a valid GPS fix refreshes it at least every 60 s.
 const driverSignalTimeout = Duration(seconds: 90);
 const _signalCheck = Duration(seconds: 15);
 

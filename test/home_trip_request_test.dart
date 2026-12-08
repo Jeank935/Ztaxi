@@ -2,13 +2,29 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ztaxi/home.dart';
+import 'package:ztaxi/maps/geo_coordinate.dart';
+import 'package:ztaxi/maps/location_service.dart';
 import 'package:ztaxi/maps/zamora_map.dart';
 import 'package:ztaxi/trips/in_memory_trips.dart';
 
 import 'support/trip_fakes.dart';
 
+class _Location implements LocationService {
+  GeoCoordinate point = near;
+  int readings = 0;
+
+  @override
+  Future<GeoCoordinate> currentPosition() async {
+    readings++;
+    return point;
+  }
+
+  @override
+  Future<bool> openSettings() async => false;
+}
+
 void main() {
-  testWidgets('a marked destination is sent even when routing is disabled', (
+  testWidgets('uses GPS only on request and keeps the requested points fixed', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(430, 920);
@@ -28,10 +44,21 @@ void main() {
     final store = InMemoryTripStore();
     addTearDown(store.dispose);
     final trips = store.passenger('fixture-passenger', name: 'Pasajera demo');
+    final location = _Location();
     await tester.pumpWidget(
-      MaterialApp(home: HomeScreen(initialPoint: pickup, trips: trips)),
+      MaterialApp(
+        home: HomeScreen(
+          initialPoint: pickup,
+          trips: trips,
+          locationService: location,
+        ),
+      ),
     );
     await tester.pump();
+    expect(location.readings, 0);
+    await tester.tap(find.byTooltip('Usar mi ubicación'));
+    await tester.pump();
+    expect(location.readings, 1);
     await tester.tap(find.text('Destino (opcional)'));
     await tester.pump();
     tester.widget<ZamoraMap>(find.byType(ZamoraMap)).onSelect(destination);
@@ -47,8 +74,11 @@ void main() {
     await tester.tap(request);
     await tester.pump();
 
+    location.point = far;
+    await tester.pump(const Duration(seconds: 15));
     final trip = await trips.activeTrip();
-    expect(trip?.pickup, pickup);
+    expect(location.readings, 1);
+    expect(trip?.pickup, near);
     expect(trip?.destination, destination);
     expect(store.writes, ['request']);
     expect(find.text('Buscando un taxi…'), findsOneWidget);

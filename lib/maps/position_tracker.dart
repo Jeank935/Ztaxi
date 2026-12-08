@@ -35,7 +35,7 @@ class DevicePositionTracker implements PositionTracker {
       handleError: (error, stackTrace, sink) {
         sink.addError(
           error is LocationServiceDisabledException
-              ? const LocationUnavailable('Activa la ubicación de tu teléfono.')
+              ? const LocationUnavailable.serviceOff()
               : const LocationUnavailable(
                 'Se perdió tu ubicación. Revisa que el GPS esté activo.',
               ),

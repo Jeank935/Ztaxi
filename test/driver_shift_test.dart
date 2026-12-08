@@ -221,6 +221,28 @@ void main() {
     });
   });
 
+  test('availability publishes only points inside the pilot area', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final shift = setup.shift();
+      unawaited(shift.goOnline());
+      async.flushMicrotasks();
+      // Rounding would put this point just inside the pilot area.
+      const outside = GeoCoordinate(-4.1401, -78.95678);
+      setup.tracker.move(outside);
+      async.elapse(const Duration(minutes: 2));
+      expect(shift.position, outside);
+      expect(setup.writes('available'), 0);
+      setup.tracker.move(_exact);
+      expect(setup.writes('available'), 1);
+      expect(
+        setup.store.available['d1']?.position,
+        approximatePosition(_exact),
+      );
+      shift.dispose();
+    });
+  });
+
   test('nearby requests come first; farther ones after a while', () {
     fakeAsync((async) {
       final setup = _Setup(async);
@@ -260,8 +282,7 @@ void main() {
       expect(shift.etaSeconds, 180);
 
       final shared = setup.writes('position');
-      async.elapse(const Duration(seconds: 5));
-      expect(setup.writes('position'), greaterThan(shared));
+      expect(shared, 1);
 
       unawaited(shift.arrived());
       async.flushMicrotasks();
@@ -269,12 +290,142 @@ void main() {
       unawaited(shift.startRide());
       async.flushMicrotasks();
       expect(shift.trip?.status, TripStatus.onBoard);
+      expect(setup.writes('position'), shared);
       unawaited(shift.finishRide());
       async.flushMicrotasks();
       expect(shift.trip, isNull);
       expect(shift.notice, contains('Viaje terminado'));
       expect(shift.online, isTrue);
       expect(setup.store.available, isNotEmpty, reason: 'back on the map');
+      shift.dispose();
+    });
+  });
+
+  test('shares exact movement after 30 seconds and 150 metres', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final shift = _online(setup, async);
+      final id = setup.request(async, near);
+      unawaited(shift.accept(id));
+      async.flushMicrotasks();
+
+      // 149 m from the last shared fix.
+      const below = GeoCoordinate(-4.06778, -78.95678);
+      // 151 m from that fix, but only about 2 m from the preceding fix.
+      const above = GeoCoordinate(-4.06776, -78.95678);
+      async.elapse(const Duration(seconds: 29));
+      setup.tracker.move(above);
+      expect(shift.position, above);
+      expect(setup.writes('position'), 1);
+      setup.tracker.move(below);
+      async.elapse(const Duration(seconds: 1));
+      expect(setup.writes('position'), 1);
+      setup.tracker.move(above);
+      expect(setup.store.trip(id)?.driverPosition, above);
+      expect(setup.writes('position'), 2);
+
+      // Movement is now measured from the updated position.
+      async.elapse(const Duration(seconds: 30));
+      setup.tracker.move(above);
+      expect(setup.writes('position'), 2);
+      shift.dispose();
+    });
+  });
+
+  test('refreshes a stationary taxi at 60 seconds in every phase', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final shift = _online(setup, async);
+      final id = setup.request(async, near);
+      unawaited(shift.accept(id));
+      async.flushMicrotasks();
+
+      async.elapse(const Duration(seconds: 59));
+      expect(setup.writes('position'), 1);
+      async.elapse(const Duration(seconds: 1));
+      expect(setup.writes('position'), 2);
+
+      unawaited(shift.arrived());
+      async.flushMicrotasks();
+      unawaited(shift.startRide());
+      async.flushMicrotasks();
+      async.elapse(const Duration(seconds: 59));
+      expect(setup.writes('position'), 2);
+      async.elapse(const Duration(seconds: 1));
+      expect(setup.writes('position'), 3);
+      expect(setup.store.trip(id)?.driverPosition, _exact);
+      shift.dispose();
+    });
+  });
+
+  test('a GPS error or invalid fix stops sharing until a valid fix', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final shift = _online(setup, async);
+      final id = setup.request(async, near);
+      unawaited(shift.accept(id));
+      async.flushMicrotasks();
+      setup.tracker.fail();
+      async.elapse(const Duration(seconds: 60));
+      expect(setup.writes('position'), 1);
+      expect(shift.position, _exact);
+
+      setup.tracker.move(const GeoCoordinate(double.nan, 0));
+      expect(setup.writes('position'), 1);
+      expect(shift.position, _exact);
+      const outside = GeoCoordinate(-4.2, -78.95678);
+      setup.tracker.move(outside);
+      expect(setup.writes('position'), 1);
+      expect(shift.position, outside);
+      setup.tracker.move(near);
+      expect(setup.writes('position'), 2);
+      expect(setup.store.trip(id)?.driverPosition, near);
+      expect(shift.notice, isNull);
+      shift.dispose();
+    });
+  });
+
+  test('a closed GPS stream waits for the service and a fresh fix', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final shift = _online(setup, async);
+      final id = setup.request(async, near);
+      unawaited(shift.accept(id));
+      async.flushMicrotasks();
+      setup.tracker.blocked = const LocationUnavailable.serviceOff();
+      unawaited(setup.tracker.close());
+      async.flushMicrotasks();
+      async.elapse(const Duration(seconds: 10));
+      expect(setup.tracker.preparations, 2);
+      expect(shift.notice, contains('Activa la ubicación'));
+      setup.tracker.blocked = null;
+      async.elapse(const Duration(seconds: 9));
+      expect(setup.tracker.watches, 1);
+      async.elapse(const Duration(seconds: 41));
+      expect(setup.tracker.preparations, 3);
+      expect(setup.tracker.watches, 2);
+      expect(setup.writes('position'), 1);
+      setup.tracker.move(near);
+      expect(setup.writes('position'), 2);
+      unawaited(setup.tracker.close());
+      async.flushMicrotasks();
+      shift.dispose();
+      async.elapse(const Duration(seconds: 10));
+      expect(setup.tracker.watches, 2);
+    });
+  });
+
+  test('the GPS retry stops if location permission is denied', () {
+    fakeAsync((async) {
+      final setup = _Setup(async);
+      final shift = _online(setup, async);
+      setup.tracker.blocked = const LocationUnavailable('Permiso denegado.');
+      unawaited(setup.tracker.close());
+      async.flushMicrotasks();
+      async.elapse(const Duration(minutes: 1));
+      expect(setup.tracker.preparations, 2);
+      expect(setup.tracker.watches, 1);
+      expect(shift.notice, 'Permiso denegado.');
       shift.dispose();
     });
   });
@@ -468,12 +619,17 @@ void main() {
       unawaited(first.accept(id));
       async.flushMicrotasks();
       first.dispose();
+      async.elapse(const Duration(seconds: 40));
 
       final again = setup.shift();
       unawaited(again.resume());
       async.flushMicrotasks();
       expect(again.trip?.id, id);
+      expect(setup.writes('position'), 1);
       setup.tracker.move(_exact);
+      expect(setup.writes('position'), 1);
+      async.elapse(const Duration(seconds: 20));
+      expect(setup.writes('position'), 2);
       async.flushMicrotasks();
       unawaited(again.arrived());
       async.flushMicrotasks();

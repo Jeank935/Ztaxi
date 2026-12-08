@@ -79,7 +79,7 @@ Hecho el 5 de diciembre de 2026, siguiendo la propuesta de «Ubicación de los t
 Falta sumar el costo del servicio de direcciones cuando se elija la opción aprobada.
 
 - **Plan Blaze:** hace falta para las fotos y para Cloud Functions. Es gratis dentro de las cuotas, pero pide tarjeta. Al activarlo, poner una alerta de presupuesto de $5–10. La alerta solo avisa, no corta el servicio.
-- **Lo que podría disparar la cuenta:** que los taxis disponibles manden su ubicación cada pocos segundos y que cada pasajero reciba la posición exacta de todos. Eso costaría $50 o más al mes. Con el diseño de la sección de ubicación queda en ~$1.
+- **La cuenta puede subir** si los taxis disponibles mandan su ubicación cada pocos segundos y cada pasajero recibe la posición exacta de todos. La sección de ubicación estima las escrituras con la cadencia adoptada. El costo depende también de las lecturas y de la cuota de Firestore.
 - **Impuestos (confirmar con un contador):**
   - IVA 15%: decidir si los $10 lo incluyen (quedan unos $8,70) o si se cobran $11,50.
   - Para facturar hacen falta RUC y firma electrónica, que cuesta unos $20–30 al año.
@@ -116,14 +116,13 @@ Falta sumar el costo del servicio de direcciones cuando se elija la opción apro
   2. Pedir al pasajero una **referencia** ("casa verde junto a la tienda X"), porque así se dan direcciones en Zamora.
   3. Que el taxista llame al pasajero al llegar.
 
-## Ubicación de los taxistas (propuesta)
+## Ubicación de los taxistas
 
 | Momento | Se sube la ubicación |
 |---|---|
 | No disponible | Nunca |
-| Disponible, sin viaje | Cada 30–60 s, **aproximada (~100 m)** y sin datos del taxista, para mostrar los taxis en el mapa |
-| Aceptó un viaje y va a recoger | Cada 5 s, para que el pasajero lo vea llegar |
-| Con el pasajero a bordo | Cada 30 s |
+| Disponible, sin viaje | **Aproximada (~110 m)** y sin datos del taxista. Al cambiar de celda, con al menos 60 s entre envíos, o cada 120 s como respaldo |
+| Viaje asignado, desde la aceptación hasta el cierre | **Exacta** para el pasajero de ese viaje. Primera posición válida de inmediato. Después de 30 s, se envía al desplazarse al menos 150 m en línea recta desde la última posición enviada. Si sigue disponible el GPS, se refresca a los 60 s aunque el taxi vaya lento o esté detenido |
 | Terminó el viaje | Se deja de compartir |
 
 - **Asignación como la radio de la cooperativa:**
@@ -138,13 +137,14 @@ Falta sumar el costo del servicio de direcciones cuando se elija la opción apro
   - El celular del taxista redondea la posición a ~100 m antes de subirla. La posición exacta no sale del teléfono mientras espera.
   - Los íconos del mapa no muestran nombre, placa ni unidad.
   - Un taxi en carrera desaparece del mapa, para que nadie siga a un taxi con pasajero.
-  - Los íconos sin actualizar en 2 minutos se ocultan.
+  - Los íconos sin actualizar durante más de 5 minutos se ocultan.
 - **Qué ve el pasajero al asignarse el viaje:** su taxi en vivo y exacto, con placa, color, número de unidad y cooperativa.
-- **Costo:** unos 40.000 registros de ubicación al día con 30 taxis disponibles durante 12 horas, más lo que lee cada pasajero mientras tiene el mapa abierto (unos minutos por pedido). Queda en ~$1 al mes.
+- **Se estiman 10.800–21.600 envíos de disponibilidad al día** si 30 taxistas esperan 12 horas con GPS válido, según cuánto se muevan. Por cada minuto de viaje, se envía hasta una posición si el taxi está detenido o hasta dos si recorre la distancia mínima, además de la posición inicial. Las escrituras de estado y las lecturas de los pasajeros también contribuyen al costo.
 - **Privacidad:**
-  - No se guarda el recorrido de nadie, solo el inicio y el fin de cada viaje.
+  - El pasajero puede usar su GPS al pulsar «Usar mi ubicación». Al pedir, se guarda el punto de recogida elegido y el viaje conserva ese punto.
+  - La ubicación del taxista se actualiza en el documento del viaje y cada envío reemplaza el anterior.
   - La Ley Orgánica de Protección de Datos Personales trata la ubicación como dato personal y pide recoger solo lo necesario. El taxista lo acepta en los términos.
-- **Señal irregular:** durante un viaje, si el taxi no manda su ubicación en 90 s, el pasajero ve "sin señal" en lugar de una posición vieja.
+- **Si pasan más de 90 s sin recibir ubicación del taxi**, el pasajero ve un aviso de que su posición en el mapa puede estar desactualizada.
 - **Celular del taxista:**
   - Mientras comparte la ubicación, Android exige una notificación fija.
   - En Xiaomi y Samsung hay que desactivar el ahorro de batería para Ztaxi.

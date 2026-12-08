@@ -17,6 +17,12 @@ import 'nearby_requests.dart';
 /// Below this movement the heading is not recomputed (GPS noise).
 const _headingMinMeters = 8.0;
 
+const _minShareGap = Duration(seconds: 30);
+const _shareHeartbeat = Duration(seconds: 60);
+const _shareMinMeters = 150.0;
+
+const _locationLost = 'Se perdió tu ubicación. Revisa que el GPS esté activo.';
+
 const _requestsFailed = 'No se pudieron recibir pedidos. Revisa tu internet.';
 
 /// A failed listener is opened again after this long.
@@ -42,8 +48,6 @@ class DriverShift extends ChangeNotifier {
     DateTime Function()? now,
     this.publishInterval = const Duration(minutes: 2),
     this.minPublishGap = const Duration(minutes: 1),
-    this.approachShareInterval = const Duration(seconds: 5),
-    this.rideShareInterval = const Duration(seconds: 30),
     this.tick = const Duration(seconds: 5),
     Duration routeRefresh = const Duration(seconds: 20),
   }) : _trips = trips,
@@ -75,10 +79,6 @@ class DriverShift extends ChangeNotifier {
   /// is a Firestore write and a read for each passenger watching the map.
   final Duration minPublishGap;
 
-  /// How often the passenger sees the taxi coming.
-  final Duration approachShareInterval;
-  final Duration rideShareInterval;
-
   /// How often the request radius grows and the position is refreshed.
   final Duration tick;
 
@@ -87,6 +87,7 @@ class DriverShift extends ChangeNotifier {
   bool _busy = false;
   bool _disposed = false;
   GeoCoordinate? _position;
+  bool _positionValid = false;
   double _heading = 0;
   List<Trip> _open = const [];
   List<NearbyRequest> _requests = const [];
@@ -94,17 +95,19 @@ class DriverShift extends ChangeNotifier {
   Trip? _trip;
   bool _waitingForTripDetails = false;
   String? _notice;
+  String? _locationNotice;
   bool _canOpenSettings = false;
   StreamSubscription<GeoCoordinate>? _positionSubscription;
   StreamSubscription<List<Trip>>? _requestsSubscription;
   StreamSubscription<Trip?>? _tripSubscription;
   Future<bool>? _tracking;
   Timer? _ticker;
+  Timer? _positionRetry;
   Timer? _requestsRetry;
   Timer? _tripRetry;
   DateTime? _lastPublished;
   GeoCoordinate? _publishedPosition;
-  DateTime? _lastShared;
+  ({DateTime at, GeoCoordinate position})? _lastShared;
 
   /// Receiving requests and shown on passengers' maps.
   bool get online => _online;
@@ -153,6 +156,12 @@ class DriverShift extends ChangeNotifier {
       if (_disposed || trip == null || _trip != null) return;
       await _track();
       if (_disposed || _trip != null) return;
+      final at = trip.driverPositionAt;
+      final position = trip.driverPosition;
+      final now = _now();
+      if (at != null && position != null && isInZamoraPreview(position)) {
+        _lastShared = (at: at.isAfter(now) ? now : at, position: position);
+      }
       _followTrip(trip.id);
       _onTrip(trip);
     } on TripException catch (error) {
@@ -173,6 +182,7 @@ class DriverShift extends ChangeNotifier {
       _online = true;
       _lastPublished = null;
       if (_trip == null) _listenToRequests();
+      if (_positionSubscription == null) _schedulePositionRetry();
       _publishIfDue();
     }
     _changed();
@@ -192,28 +202,42 @@ class DriverShift extends ChangeNotifier {
 
   /// Starts following the GPS. False, with a notice, when location is off
   /// or not allowed. Calls made while it starts share the same answer.
-  Future<bool> _track() {
+  Future<bool> _track({bool retry = false}) {
     if (_positionSubscription != null) return Future.value(true);
-    return _tracking ??= _startTracking().whenComplete(() => _tracking = null);
+    return _tracking ??= _startTracking(
+      retry: retry,
+    ).whenComplete(() => _tracking = null);
   }
 
-  Future<bool> _startTracking() async {
+  Future<bool> _startTracking({required bool retry}) async {
+    bool needed() => !_disposed && (!retry || _online || _trip != null);
+    if (!needed()) return false;
     try {
       await _tracker.prepare();
     } on LocationUnavailable catch (error) {
-      _notice = error.message;
+      if (!needed()) return false;
       _canOpenSettings = error.canOpenSettings;
+      _invalidatePosition(error.message);
+      if (error.serviceDisabled) _schedulePositionRetry();
       return false;
     }
-    if (_disposed) return false;
+    if (!needed()) return false;
     _positionSubscription = _tracker.watch().listen(
       _onPosition,
       onError: (Object error) {
-        _notice =
-            error is LocationUnavailable
-                ? error.message
-                : 'Se perdió tu ubicación. Revisa que el GPS esté activo.';
-        _changed();
+        _invalidatePosition(
+          error is LocationUnavailable ? error.message : _locationLost,
+        );
+        if (error is LocationUnavailable && error.serviceDisabled) {
+          unawaited(_positionSubscription?.cancel());
+          _positionSubscription = null;
+          _schedulePositionRetry();
+        }
+      },
+      onDone: () {
+        _positionSubscription = null;
+        _invalidatePosition(_locationLost);
+        _schedulePositionRetry();
       },
     );
     _ticker ??= Timer.periodic(tick, (_) => _onTick());
@@ -221,20 +245,46 @@ class DriverShift extends ChangeNotifier {
   }
 
   void _stopTracking() {
+    _positionRetry?.cancel();
+    _positionRetry = null;
     unawaited(_positionSubscription?.cancel());
     _positionSubscription = null;
+    _positionValid = false;
     _ticker?.cancel();
     _ticker = null;
   }
 
+  void _invalidatePosition(String notice) {
+    // The map can keep the last fix, but it no longer represents live GPS.
+    _positionValid = false;
+    _notice = _locationNotice = notice;
+    _changed();
+  }
+
+  void _schedulePositionRetry() {
+    if (_disposed || (!_online && _trip == null)) return;
+    _positionRetry ??= Timer(_retryDelay, () {
+      _positionRetry = null;
+      unawaited(_track(retry: true));
+    });
+  }
+
   void _onPosition(GeoCoordinate fix) {
     if (_disposed) return;
+    if (!fix.isValid) {
+      _invalidatePosition(_locationLost);
+      return;
+    }
     final previous = _position;
     if (previous != null &&
         distanceMeters(previous, fix) >= _headingMinMeters) {
       _heading = bearingDegrees(previous, fix);
     }
     _position = fix;
+    _positionValid = true;
+    if (_notice == _locationNotice) _notice = null;
+    _locationNotice = null;
+    _canOpenSettings = false;
     _shareIfDue();
     _publishIfDue();
     _refreshRequests();
@@ -252,9 +302,16 @@ class DriverShift extends ChangeNotifier {
   /// Keeps the taxi on passengers' maps with an approximate position.
   void _publishIfDue() {
     final position = _position;
-    if (!_online || _trip != null || position == null) return;
+    if (!_online ||
+        _trip != null ||
+        !_positionValid ||
+        position == null ||
+        !isInZamoraPreview(position)) {
+      return;
+    }
     final now = _now();
     final approximate = approximatePosition(position);
+    if (!isInZamoraPreview(approximate)) return;
     final last = _lastPublished;
     final due =
         last == null ||
@@ -268,18 +325,27 @@ class DriverShift extends ChangeNotifier {
   }
 
   /// Shares the exact position with the passenger of the accepted trip.
-  void _shareIfDue({bool force = false}) {
+  void _shareIfDue() {
     final trip = _trip;
     final position = _position;
-    if (trip == null || position == null || !trip.status.hasDriver) return;
-    final interval =
-        trip.status == TripStatus.onBoard
-            ? rideShareInterval
-            : approachShareInterval;
+    if (trip == null ||
+        !trip.status.hasDriver ||
+        !_positionValid ||
+        position == null ||
+        !isInZamoraPreview(position)) {
+      return;
+    }
     final now = _now();
     final last = _lastShared;
-    if (!force && last != null && now.difference(last) < interval) return;
-    _lastShared = now;
+    if (last != null) {
+      final elapsed = now.difference(last.at);
+      if (elapsed < _minShareGap) return;
+      if (elapsed < _shareHeartbeat &&
+          distanceMeters(last.position, position) < _shareMinMeters) {
+        return;
+      }
+    }
+    _lastShared = (at: now, position: position);
     unawaited(_trips.sharePosition(trip.id, position, _heading));
   }
 
@@ -353,7 +419,7 @@ class DriverShift extends ChangeNotifier {
       _waitingForTripDetails = true;
       if (request != null) {
         _trip = request.trip.copyWith(status: TripStatus.accepted);
-        _shareIfDue(force: true);
+        _shareIfDue();
       }
       _followTrip(tripId);
     } on TripException catch (error) {
@@ -398,11 +464,14 @@ class DriverShift extends ChangeNotifier {
       _closeTrip(trip?.status);
       return;
     }
-    final previous = _trip;
+    final firstSnapshot = _trip == null;
     _trip = trip;
     _waitingForTripDetails = false;
     if (_notice == _tripLost) _notice = null;
-    if (previous?.status != trip.status) _shareIfDue(force: true);
+    if (firstSnapshot) {
+      if (_positionSubscription == null) _schedulePositionRetry();
+      _shareIfDue();
+    }
     _followLeg();
     _changed();
   }

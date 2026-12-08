@@ -64,8 +64,10 @@ class ControlledTripWatch {
 class FakeTracker implements PositionTracker {
   FakeTracker({this.blocked});
 
-  final LocationUnavailable? blocked;
-  final _positions = StreamController<GeoCoordinate>.broadcast(sync: true);
+  LocationUnavailable? blocked;
+  var _positions = StreamController<GeoCoordinate>.broadcast(sync: true);
+
+  int preparations = 0;
 
   /// How many times the GPS was opened.
   int watches = 0;
@@ -74,14 +76,22 @@ class FakeTracker implements PositionTracker {
 
   @override
   Future<void> prepare() async {
+    preparations++;
     if (blocked case final error?) throw error;
   }
 
   @override
   Stream<GeoCoordinate> watch() {
     watches++;
+    if (_positions.isClosed) {
+      _positions = StreamController<GeoCoordinate>.broadcast(sync: true);
+    }
     return _positions.stream;
   }
 
   void move(GeoCoordinate position) => _positions.add(position);
+
+  void fail() => _positions.addError(const LocationUnavailable('GPS apagado.'));
+
+  Future<void> close() => _positions.close();
 }

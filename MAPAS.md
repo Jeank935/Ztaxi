@@ -109,7 +109,7 @@ Otros casos para probar:
 
 **Qué sale del teléfono del taxista:**
 - **Mientras espera:** su posición redondeada a unos 110 m, cada 2 minutos o al cambiar de cuadra (como mucho una vez por minuto). Para el pasajero, el taxi se mueve a saltos.
-- **Con un pasajero:** la posición exacta, solo en ese viaje, cada 5 s mientras va a recoger y cada 30 s con el pasajero a bordo.
+- **Con un viaje asignado**, la primera posición válida se comparte de inmediato, solo con su pasajero. Después de 30 s, se comparte al desplazarse al menos 150 m en línea recta desde el último envío. Con señal GPS válida, se refresca alrededor de los 60 s aunque el taxi esté detenido.
 - **Al desconectarse:** su taxi sale del mapa.
 
 En algunos teléfonos (Xiaomi, Samsung) hay que quitar el ahorro de batería para Ztaxi o Android corta la ubicación.
